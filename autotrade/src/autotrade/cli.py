@@ -9,7 +9,7 @@ import sys
 import time as time_module
 import tomllib
 from collections.abc import Callable, Sequence
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from autotrade.account_loop import AccountWatch
@@ -48,7 +48,7 @@ from autotrade.feed.recorded import read_recorded_day
 from autotrade.feed.replay import read_taifex_day
 from autotrade.jobs import TICKS_NAME
 from autotrade.journal import Journal, read_journal
-from autotrade.model import TAIPEI
+from autotrade.model import TAIPEI, front_month_code
 from autotrade.notify import Channel, Level, Message, Notifier, Report, sample, where_of
 from autotrade.relay import RELAY_NAMES, Relay, open_pg, run
 from autotrade.runner import Runner, paced_clock, wall_clock
@@ -699,6 +699,60 @@ def run_account(config: Path, out: Path, env_file: Path | None, once: bool) -> i
     return 0
 
 
+def run_yuanta_ticks(config: Path, out: Path, env_file: Path | None, seconds: float | None) -> int:
+    """元大行情（A-008）：登入行情主機、訂閱近月，把逐筆接到 out 後面，跟到這一盤結束。只收行情，不下單。
+
+    要用 32 位元的 Python（行情元件是 32 位元）。seconds：只跑這麼久（試的時候用）。
+    兩盤之間回 0；連線斷了、太久沒有報價丟例外（回非 0），由 agent 重開。
+    """
+    from autotrade.feed.yuanta_quote import TickMaker
+    from autotrade.feed.yuanta_quote_link import open_feed, session_at
+    from autotrade.feed.yuanta_quote_link import run as run_quote
+
+    cfg = load_config(config)
+    if cfg.yuanta is None or cfg.yuanta_quote is None:
+        raise ConfigError("設定檔要有 [yuanta] 與 [yuanta_quote]")
+    if not out.parent.is_dir():
+        raise FileNotFoundError(f"資料夾不存在：{out.parent}")
+    if inside_repo(Path.cwd()):
+        raise ConfigError("請在程式庫以外的資料夾跑（元大的元件會在執行的資料夾寫記錄檔）")
+    env = read_env((ENV_ID, ENV_PASSWORD), env_file)
+    missing = [name for name in (ENV_ID, ENV_PASSWORD) if name not in env]
+    if missing:
+        raise ConfigError(f"環境變數沒有設定：{'、'.join(missing)}（可以用 --env-file 指到 .env）")
+    now = datetime.now(TAIPEI)
+    session = session_at(now, cfg.yuanta_quote)
+    if session is None:
+        print(f"{now:%H:%M:%S} 現在兩盤之間，沒有行情要收", flush=True)
+        return 0
+    symbol = front_month_code(cfg.yuanta.product, now.date())
+    feed, _keep = open_feed(out, lambda text: print(text, flush=True))
+    feed.logon(
+        env[ENV_ID],
+        env[ENV_PASSWORD],
+        cfg.yuanta_quote.host,
+        session,
+        cfg.yuanta_quote.logon_timeout_s,
+    )
+    feed.subscribe(symbol, session)
+    print(
+        f"{now:%H:%M:%S} 元大行情：{session.name} {symbol} → {out}（只收行情，不下單；到 {session.ends:%m-%d %H:%M}）",
+        flush=True,
+    )
+    stop_at = None if seconds is None else now + timedelta(seconds=seconds)
+    run_quote(
+        feed,
+        TickMaker(symbol),
+        session,
+        cfg.yuanta_quote.stale_s,
+        cfg.yuanta_quote.poll_s,
+        lambda: datetime.now(TAIPEI),
+        stop_at,
+    )
+    print(f"{datetime.now(TAIPEI):%H:%M:%S} 元大行情結束：這次寫了 {feed.written} 筆", flush=True)
+    return 0
+
+
 def typed_or_nothing(ask: Callable[[str], str]) -> Callable[[str], str]:
     """問一句話；輸入已經到底（沒有人在打字）就當成什麼都沒打，也就是不送。"""
 
@@ -1117,6 +1171,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     admin.add_argument("--port", type=int, default=8765)
     admin.add_argument("--no-open", action="store_true", help="不要自動打開瀏覽器")
+    quote = sub.add_parser(
+        "yuanta-ticks",
+        help="元大行情：登入行情主機、訂閱近月，把逐筆寫成檔（只收行情；要 32 位元的 Python）",
+    )
+    quote.add_argument("--config", type=Path, required=True)
+    quote.add_argument("--out", type=Path, required=True, help="逐筆檔寫到哪（絕對路徑；接在後面）")
+    quote.add_argument("--env-file", type=Path, help="從這個 .env 讀元大的登入資訊")
+    quote.add_argument("--seconds", type=float, help="只跑這麼久（試的時候用）")
     account = sub.add_parser(
         "account", help="元大帳戶的餘額：定時登入查權益數與未平倉，寫成檔案（只查詢，不下單）"
     )
@@ -1262,6 +1324,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             account=args.account,
         )
         return 0
+    if args.command == "yuanta-ticks":
+        return run_yuanta_ticks(args.config, args.out, args.env_file, args.seconds)
     if args.command == "account":
         return run_account(args.config, args.out, args.env_file, args.once)
     if args.command == "yuanta-verify":

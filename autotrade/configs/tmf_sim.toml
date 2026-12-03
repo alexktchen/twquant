@@ -59,6 +59,22 @@ market_cond = "I"                # 市價單的委託條件：I＝IOC、F＝FOK�
 limit_cond = "R"                 # 限價單的委託條件：R＝ROD、I＝IOC、F＝FOK
 dry_run = true                   # 只能是 true：自動交易送出的那一段還沒寫，設 false 會拒絕啟動
 
+# 元大國內行情（SPEC A-008、D-236）：`yuanta-ticks` 登入行情主機、訂閱近月、把逐筆寫成跟富邦行情中繼一樣的檔。只收行情。
+# 要用 32 位元的 Python，元件用 2.1.2.9 版（2.1.2.10 要的 83／446 埠從這台連不到）。埠與盤別代號是 2026-12-03 實測的。
+[yuanta_quote]
+host = "apiquote.yuantafutures.com.tw"
+day_port = "443"
+day_req_type = 1                 # 盤別代號：1＝日盤
+night_port = "442"
+night_req_type = 2               # 2＝夜盤
+day_start = "08:30:00"           # 日盤開盤 08:45，提早一點連
+day_end = "13:50:00"             # 日盤收盤 13:45，晚一點才斷
+night_start = "14:50:00"         # 夜盤 15:00 開
+night_end = "05:05:00"           # 夜盤隔天 05:00 收
+logon_timeout_s = 20.0
+stale_s = 60.0                   # 盤中這麼久沒有任何報價就當成斷線（結束讓 agent 重開）。數字是 AI 先填的
+poll_s = 1.0
+
 # 元大驗證指令（SPEC A-009 第二段、D-233）：`yuanta-verify` 在正式帳戶掛 1 口很遠的買進限價單、收回報、刪掉。
 # 只有那支指令會讀這一段，而且要本人在鍵盤上確認才送；自動交易不看這裡。數字是 AI 先填的。
 [yuanta_verify]
