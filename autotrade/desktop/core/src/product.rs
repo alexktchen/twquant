@@ -38,7 +38,9 @@ impl Product {
         match text.trim() {
             "微台" => Ok(Product::Micro),
             "小台" => Ok(Product::Mini),
-            other => Err(format!("不認得的交易商品：{other:?}（只能是「微台」或「小台」）")),
+            other => Err(format!(
+                "不認得的交易商品：{other:?}（只能是「微台」或「小台」）"
+            )),
         }
     }
 }
@@ -186,7 +188,10 @@ mod tests {
         let s = settings();
         let text = mini_config(BASE, Path::new("configs/tmf_sim.toml"), &s).unwrap();
         assert!(text.starts_with("# 這個檔是桌面程式"), "{text}");
-        assert!(text.contains("configs/tmf_sim.toml"), "要講清楚原本是哪一份");
+        assert!(
+            text.contains("configs/tmf_sim.toml"),
+            "要講清楚原本是哪一份"
+        );
         let out = parsed(&text);
         let base = parsed(BASE);
         let contract = out["contract"].as_table().unwrap();
@@ -224,7 +229,10 @@ mod tests {
         let text = mini_launch(base, Path::new("launch.toml"), &config).unwrap();
         let out = parsed(&text);
         let before = parsed(base);
-        assert_eq!(out["config"].as_str(), Some(config.display().to_string().as_str()));
+        assert_eq!(
+            out["config"].as_str(),
+            Some(config.display().to_string().as_str())
+        );
         for key in ["dir", "strategy", "bell_port", "notify"] {
             assert_eq!(out[key], before[key], "{key} 要原樣照抄");
         }
@@ -256,7 +264,11 @@ mod tests {
         assert_eq!(fs::read_to_string(&config).unwrap(), BASE);
 
         // 使用者改了原本的設定：下一次準備時跟著變
-        fs::write(&config, BASE.replace("max_position = 1", "max_position = 2")).unwrap();
+        fs::write(
+            &config,
+            BASE.replace("max_position = 1", "max_position = 2"),
+        )
+        .unwrap();
         prepare_mini(&launch, &config, &s).unwrap();
         let config_out = parsed(&fs::read_to_string(&mini_config_path).unwrap());
         assert_eq!(config_out["risk"]["max_position"].as_integer(), Some(2));

@@ -181,7 +181,9 @@ fn set_product(state: State<'_, Shared>, product: String) -> Result<String, Stri
         .map_err(|e| format!("記不住選擇（寫不了 {}）：{e}", file.display()))?;
     let mut guard = lock(&state);
     let inner = &mut *guard;
-    inner.shell.set_product(product, &mut inner.host, unix_now());
+    inner
+        .shell
+        .set_product(product, &mut inner.host, unix_now());
     Ok(product.label().to_string())
 }
 

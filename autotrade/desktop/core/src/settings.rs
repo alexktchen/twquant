@@ -119,7 +119,10 @@ impl Settings {
             ));
         }
         if self.mini_launch_file == self.launch_file {
-            return Err("設定 mini_launch_file 不能跟 launch_file 同名（會蓋掉使用者的啟動設定檔）".to_string());
+            return Err(
+                "設定 mini_launch_file 不能跟 launch_file 同名（會蓋掉使用者的啟動設定檔）"
+                    .to_string(),
+            );
         }
         Ok(())
     }
