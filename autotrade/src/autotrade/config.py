@@ -616,8 +616,6 @@ def parse_config(raw: dict[str, Any]) -> Config:
             stale_s=float(_need(q, "stale_s", where)),
             poll_s=float(_need(q, "poll_s", where)),
         )
-        if yuanta is None:
-            raise ConfigError("[yuanta_quote] 要跟 [yuanta] 一起（商品代號從那裡來）")
         if not (yuanta_quote.day_port.isdigit() and yuanta_quote.night_port.isdigit()):
             raise ConfigError(f"[yuanta_quote] 的埠要是數字：{yuanta_quote}")
         if min(yuanta_quote.logon_timeout_s, yuanta_quote.stale_s, yuanta_quote.poll_s) <= 0:

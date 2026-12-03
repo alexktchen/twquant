@@ -85,6 +85,16 @@ def session_at(now: datetime, cfg: YuantaQuoteConfig) -> Session | None:
     return None
 
 
+def next_session_start(now: datetime, cfg: YuantaQuoteConfig) -> datetime:
+    """兩盤之間：下一盤幾點開始連。"""
+    clock, today = now.timetz().replace(tzinfo=None), now.date()
+    if clock < cfg.day_start:
+        return datetime.combine(today, cfg.day_start, tzinfo=TAIPEI)
+    if clock < cfg.night_start:
+        return datetime.combine(today, cfg.night_start, tzinfo=TAIPEI)
+    return datetime.combine(today + timedelta(days=1), cfg.day_start, tzinfo=TAIPEI)
+
+
 @dataclass
 class QuoteFeed:
     """一條行情連線＋一個輸出檔。"""

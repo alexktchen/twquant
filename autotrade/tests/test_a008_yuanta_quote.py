@@ -275,8 +275,6 @@ def test_ac5_the_shipped_settings_and_bad_values() -> None:
     ):
         with pytest.raises(ConfigError, match=why):
             parse_config(with_quote(**changes))
-    with pytest.raises(ConfigError, match=r"要跟 \[yuanta\] 一起"):
-        parse_config({k: v for k, v in raw.items() if k != "yuanta"})
     assert parse_config({k: v for k, v in raw.items() if k != "yuanta_quote"}).yuanta_quote is None
 
 
@@ -287,3 +285,63 @@ def test_ac5_the_command_refuses_inside_a_repository(
     monkeypatch.chdir(tmp_path)
     with pytest.raises(ConfigError, match="程式庫以外"):
         cli.run_yuanta_ticks(CONFIG_PATH, tmp_path / "ticks.csv", None, 1.0)
+
+
+# ---- AC6 接進 agent
+
+
+def test_ac6_between_sessions_it_waits_for_the_next_one() -> None:
+    from autotrade.feed.yuanta_quote_link import next_session_start
+
+    c = cfg()
+    assert next_session_start(datetime(2026, 12, 4, 7, 0, tzinfo=TAIPEI), c) == datetime(
+        2026, 12, 4, 8, 30, tzinfo=TAIPEI
+    )
+    assert next_session_start(datetime(2026, 12, 4, 14, 0, tzinfo=TAIPEI), c) == datetime(
+        2026, 12, 4, 14, 50, tzinfo=TAIPEI
+    )
+
+
+def test_ac6_the_agent_runs_the_32_bit_program_into_its_own_tick_file(tmp_path: Path) -> None:
+    from datetime import date
+
+    from autotrade.agent import YUANTA_TICKS_NAME, AgentSetup, day_plan
+
+    loaded = parse_config(tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8")))
+    assert loaded.agent is not None
+    exe = tmp_path / "quote" / "twquant-quote.exe"
+    setup = AgentSetup("py", CONFIG_PATH, tmp_path, "none", "sim", "DSN", "TICKS", quote_exe=exe)
+    plan = day_plan(setup, loaded.agent, time(13, 45), date(2026, 12, 4))
+    quote_child = next(child for child in plan.children if child.name == "quote")
+    assert quote_child.args[:2] == (str(exe), "yuanta-ticks")
+    assert quote_child.args[quote_child.args.index("--out") + 1] == str(
+        plan.folder / YUANTA_TICKS_NAME
+    )
+    assert YUANTA_TICKS_NAME != "ticks.csv"  # 模擬照舊讀富邦的
+    python = tmp_path / "python.exe"
+    dev = day_plan(
+        AgentSetup("py", CONFIG_PATH, tmp_path, "none", "sim", "DSN", "TICKS", quote_exe=python),
+        loaded.agent,
+        time(13, 45),
+        date(2026, 12, 4),
+    )
+    dev_child = next(child for child in dev.children if child.name == "quote")
+    assert dev_child.args[:4] == (str(python), "-m", "autotrade", "yuanta-ticks")
+    plain = day_plan(
+        AgentSetup("py", CONFIG_PATH, tmp_path, "none", "sim", "DSN", "TICKS"),
+        loaded.agent,
+        time(13, 45),
+        date(2026, 12, 4),
+    )
+    assert "quote" not in [child.name for child in plain.children]
+
+
+def test_ac6_launch_file_takes_a_relative_quote_program(tmp_path: Path) -> None:
+    launch = tmp_path / "launch.toml"
+    launch.write_text(
+        'config = "configs/tmf_sim.toml"\ndir = "data"\nstrategy = "none"\ndsn_env = "X"\n'
+        'quote_exe = "quote/twquant-quote.exe"\n',
+        encoding="utf-8",
+    )
+    args = cli.read_launch(launch)
+    assert args["quote_exe"] == (tmp_path / "quote" / "twquant-quote.exe").resolve()

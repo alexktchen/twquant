@@ -499,6 +499,7 @@ def run_agent(
     env_file: Path | None,
     bell_port: int | None,
     notify: str | None,
+    quote_exe: Path | None = None,
 ) -> int:
     """跑常駐的交易 agent（A-019）：行情中繼、指令中繼、交易程式、看門程式一起開，一直顧著。"""
     cfg = load_config(config)
@@ -522,7 +523,10 @@ def run_agent(
         bell_port=bell_port,
         notify=notify,
         account=cfg.account is not None,
+        quote_exe=quote_exe if cfg.yuanta_quote is not None else None,
     )
+    if quote_exe is not None and not quote_exe.is_file():
+        raise ConfigError(f"找不到元大行情程式：{quote_exe}")
     agent_cfg, session_end = cfg.agent, cfg.session.end
     supervisor = Supervisor(
         agent_cfg,
@@ -566,6 +570,7 @@ LAUNCH_PATHS = (
     "dir",
     "ms_repo",
     "env_file",
+    "quote_exe",
 )  # 這幾項是路徑：相對的話，相對於設定檔所在的資料夾
 LAUNCH_NEEDED = ("config", "dir", "strategy", "dsn_env")
 
@@ -578,7 +583,15 @@ def read_launch(file: Path) -> dict[str, object]:
         raw = tomllib.loads(file.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"啟動設定檔 {file} 的格式不對：{exc}") from exc
-    known = {*LAUNCH_NEEDED, "ms_repo", "env_file", "ticks_dsn_env", "bell_port", "notify"}
+    known = {
+        *LAUNCH_NEEDED,
+        "ms_repo",
+        "env_file",
+        "ticks_dsn_env",
+        "bell_port",
+        "notify",
+        "quote_exe",
+    }
     extra = sorted(set(raw) - known)
     if extra:
         raise ConfigError(f"啟動設定檔 {file} 有不認得的項目：{extra}")
@@ -611,6 +624,7 @@ def run_launch(file: Path | None) -> int:
     assert isinstance(base, Path) and isinstance(args["config"], Path)
     base.mkdir(parents=True, exist_ok=True)  # 第一次開：資料夾還沒有就建
     ms_repo, env_file, port = args.get("ms_repo"), args.get("env_file"), args.get("bell_port")
+    quote_exe = args.get("quote_exe")
     return run_agent(
         args["config"],
         base,
@@ -621,6 +635,7 @@ def run_launch(file: Path | None) -> int:
         env_file if isinstance(env_file, Path) else None,
         port if isinstance(port, int) else None,
         None if args.get("notify") is None else str(args["notify"]),
+        quote_exe=quote_exe if isinstance(quote_exe, Path) else None,
     )
 
 
@@ -669,14 +684,7 @@ def run_account(config: Path, out: Path, env_file: Path | None, once: bool) -> i
         raise ConfigError("設定檔沒有 [account]")
     if not out.parent.is_dir():
         raise FileNotFoundError(f"資料夾不存在：{out.parent}")
-    if is_frozen():
-        # 安裝好的版本是 agent 開的，工作資料夾是紀錄資料夾（可能在程式庫底下）：換到安裝資料夾裡專用的子資料夾，
-        # 元大元件在執行的資料夾寫的記錄檔就留在那裡
-        home = Path(sys.executable).resolve().parent / YUANTA_WORKDIR
-        home.mkdir(exist_ok=True)
-        os.chdir(home)
-    if inside_repo(Path.cwd()):
-        raise ConfigError("請在程式庫以外的資料夾跑（元大的元件會在執行的資料夾寫記錄檔）")
+    leave_repo()
     env = read_env((ENV_ID, ENV_PASSWORD), env_file)
     missing = [name for name in (ENV_ID, ENV_PASSWORD) if name not in env]
     if missing:
@@ -699,6 +707,19 @@ def run_account(config: Path, out: Path, env_file: Path | None, once: bool) -> i
     return 0
 
 
+def leave_repo() -> None:
+    """要開元大元件之前：打包好的版本換到安裝資料夾裡專用的子資料夾；最後還在程式庫裡面就拒絕。
+
+    agent 開子程序時的工作資料夾是紀錄資料夾（可能在程式庫底下），元大的元件會在執行的資料夾寫記錄檔。
+    """
+    if is_frozen():
+        home = Path(sys.executable).resolve().parent / YUANTA_WORKDIR
+        home.mkdir(exist_ok=True)
+        os.chdir(home)
+    if inside_repo(Path.cwd()):
+        raise ConfigError("請在程式庫以外的資料夾跑（元大的元件會在執行的資料夾寫記錄檔）")
+
+
 def run_yuanta_ticks(config: Path, out: Path, env_file: Path | None, seconds: float | None) -> int:
     """元大行情（A-008）：登入行情主機、訂閱近月，把逐筆接到 out 後面，跟到這一盤結束。只收行情，不下單。
 
@@ -706,7 +727,7 @@ def run_yuanta_ticks(config: Path, out: Path, env_file: Path | None, seconds: fl
     兩盤之間回 0；連線斷了、太久沒有報價丟例外（回非 0），由 agent 重開。
     """
     from autotrade.feed.yuanta_quote import TickMaker
-    from autotrade.feed.yuanta_quote_link import open_feed, session_at
+    from autotrade.feed.yuanta_quote_link import next_session_start, open_feed, session_at
     from autotrade.feed.yuanta_quote_link import run as run_quote
 
     cfg = load_config(config)
@@ -714,8 +735,7 @@ def run_yuanta_ticks(config: Path, out: Path, env_file: Path | None, seconds: fl
         raise ConfigError("設定檔要有 [yuanta] 與 [yuanta_quote]")
     if not out.parent.is_dir():
         raise FileNotFoundError(f"資料夾不存在：{out.parent}")
-    if inside_repo(Path.cwd()):
-        raise ConfigError("請在程式庫以外的資料夾跑（元大的元件會在執行的資料夾寫記錄檔）")
+    leave_repo()
     env = read_env((ENV_ID, ENV_PASSWORD), env_file)
     missing = [name for name in (ENV_ID, ENV_PASSWORD) if name not in env]
     if missing:
@@ -723,8 +743,23 @@ def run_yuanta_ticks(config: Path, out: Path, env_file: Path | None, seconds: fl
     now = datetime.now(TAIPEI)
     session = session_at(now, cfg.yuanta_quote)
     if session is None:
-        print(f"{now:%H:%M:%S} 現在兩盤之間，沒有行情要收", flush=True)
-        return 0
+        if seconds is not None:
+            print(f"{now:%H:%M:%S} 現在兩盤之間，沒有行情要收", flush=True)
+            return 0
+        # agent 開的：等到下一盤開始再連（結束的話 agent 會一直重開）
+        start = next_session_start(now, cfg.yuanta_quote)
+        print(f"{now:%H:%M:%S} 現在兩盤之間，等到 {start:%m-%d %H:%M} 再連元大行情", flush=True)
+        while datetime.now(TAIPEI) < start:
+            time_module.sleep(
+                min(
+                    cfg.yuanta_quote.poll_s * 30,
+                    (start - datetime.now(TAIPEI)).total_seconds() + 0.5,
+                )
+            )
+        now = datetime.now(TAIPEI)
+        session = session_at(now, cfg.yuanta_quote)
+        if session is None:
+            raise YuantaLinkError(f"等到 {start:%H:%M} 還不在任何一盤裡（設定檔的時間不對？）")
     symbol = front_month_code(cfg.yuanta.product, now.date())
     feed, _keep = open_feed(out, lambda text: print(text, flush=True))
     feed.logon(

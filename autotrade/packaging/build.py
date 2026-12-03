@@ -58,6 +58,11 @@ def main() -> int:
         "--installer", action="store_true", help="接著做安裝程式 twquant-agent-setup.exe"
     )
     parser.add_argument("--launch", type=Path, help="放進安裝程式的 launch.toml（沒給就放範例檔）")
+    parser.add_argument(
+        "--quote-python",
+        type=Path,
+        help="32 位元、裝了 pyinstaller 與 comtypes 的 python.exe：另外打包元大行情程式（A-008），放進 quote 子資料夾",
+    )
     args = parser.parse_args()
     hidden = [
         "psycopg",
@@ -111,7 +116,45 @@ def main() -> int:
         print(f"打包說成功，但找不到 {exe}")
         return 1
     print(f"做好了：{exe}")
+    if args.quote_python is not None:
+        built = build_quote(args)
+        if built != 0:
+            return built
     return build_installer(args) if args.installer else 0
+
+
+QUOTE_NAME = "twquant-quote"
+QUOTE_DIR = "quote"  # 在 agent 的安裝資料夾裡；launch.toml 的 quote_exe 指到這裡
+
+
+def build_quote(args: argparse.Namespace) -> int:
+    """用 32 位元的 Python 另外打包元大行情程式（行情元件只有 32 位元），放進 agent 資料夾裡的 quote。"""
+    dist = args.work / "quote_dist"
+    command = [
+        str(args.quote_python),
+        "-m",
+        "PyInstaller",
+        "--noconfirm",
+        "--clean",
+        "--onedir",
+        "--console",
+    ]
+    command += ["--name", QUOTE_NAME, "--paths", str(ROOT / "src")]
+    command += ["--distpath", str(dist), "--workpath", str(args.work / "quote_work")]
+    command += ["--specpath", str(args.work / "quote_work"), "--collect-submodules", "autotrade"]
+    command += ["--collect-all", "tzdata"]
+    for name in ("comtypes", "comtypes.client", "tomllib", "tzdata", "zoneinfo"):
+        command += ["--hidden-import", name]
+    command.append(str(HERE / "entry.py"))
+    print("打包指令（元大行情）：", " ".join(command))
+    done = subprocess.run(command, check=False)
+    if done.returncode != 0:
+        return done.returncode
+    target = args.out / NAME / QUOTE_DIR
+    shutil.rmtree(target, ignore_errors=True)
+    shutil.copytree(dist / QUOTE_NAME, target)
+    print(f"做好了：{target / (QUOTE_NAME + '.exe')}")
+    return 0
 
 
 def build_installer(args: argparse.Namespace) -> int:
