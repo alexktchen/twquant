@@ -37,6 +37,15 @@
       ],
       "cwd": "autotrade/web",
       "port": 5177
+    },
+    {
+      "name": "autotrade-desktop-preview",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "preview/serve.cjs"
+      ],
+      "cwd": "autotrade/desktop",
+      "port": 4317
     }
   ]
 }

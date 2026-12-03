@@ -1,0 +1,314 @@
+/* 顏色跟交易網站（autotrade/web/src/base.css）同一套；燈的五種顏色跟系統匣圖示一樣（core/src/icon.rs）。 */
+:root {
+  --bg: #0e0f14;
+  --panel: #15161c;
+  --tile: #1c1e26;
+  --line: #23252d;
+  --text: #e6e7eb;
+  --mute: #8a8f98;
+  --accent: #ff7a00;
+  --up: #f6465d;
+  --down: #0ecb81;
+  --ok: #3b9dff;
+  --wait: #9aa0a8;
+  --warn: #ffb020;
+  --bad: #ff4d4f;
+  --off: #5c616b;
+}
+
+* { box-sizing: border-box; }
+
+html { font-size: 16px; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Microsoft JhengHei UI", "Microsoft JhengHei", "Segoe UI", sans-serif;
+  line-height: 1.5;
+  user-select: none;
+  cursor: default;
+}
+
+.hidden { display: none !important; }
+.mute { color: var(--mute); }
+.small { font-size: 0.875rem; }
+
+/* 燈的顏色 */
+.tone-ok { --tone: var(--ok); }
+.tone-standby { --tone: var(--wait); }
+.tone-warn { --tone: var(--warn); }
+.tone-bad { --tone: var(--bad); }
+.tone-off { --tone: var(--off); }
+.tone-info { --tone: var(--wait); }
+
+.dot {
+  flex: none;
+  width: 0.9rem;
+  height: 0.9rem;
+  border-radius: 50%;
+  background: var(--tone);
+  margin-top: 0.3rem;
+}
+
+/* 最上面那一條 */
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.9rem 1.2rem;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.top-lamp {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.8rem;
+  min-width: 0;
+  padding-left: 0.8rem;
+  border-left: 6px solid var(--tone);
+}
+.top-lamp .dot { display: none; }
+.top-label { font-size: 1.6rem; font-weight: 700; line-height: 1.25; color: var(--tone); }
+.top-lamp.tone-off .top-label, .top-lamp.tone-standby .top-label { color: var(--text); }
+.top-detail { color: var(--mute); }
+.top-side { text-align: right; flex: none; }
+.clock { font-size: 1.35rem; font-variant-numeric: tabular-nums; font-weight: 600; }
+
+/* 卡片 */
+.grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.9rem;
+  padding: 0.9rem 1.2rem 1.5rem;
+  max-width: 1200px;
+  margin: 0 auto;
+}
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 1rem 1.1rem;
+  min-width: 0;
+}
+.card.wide { grid-column: 1 / -1; }
+
+h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.7rem;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+h2.sub { margin-top: 1.1rem; }
+h3 { margin: 0.9rem 0 0.4rem; font-size: 0.95rem; color: var(--mute); font-weight: 600; }
+.glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #14151a;
+  font-size: 0.85rem;
+}
+.badge {
+  padding: 0.05rem 0.55rem;
+  border-radius: 999px;
+  background: var(--tile);
+  border: 1px solid var(--line);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.badge:empty { display: none; }
+
+.lamp-row { display: flex; align-items: flex-start; gap: 0.6rem; }
+.lamp-label { font-size: 1.25rem; font-weight: 700; }
+.lamp-detail { color: var(--mute); overflow-wrap: anywhere; }
+
+/* 按鈕 */
+.buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.8rem; }
+.buttons.end { justify-content: flex-end; }
+button {
+  font: inherit;
+  color: var(--text);
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.55rem 1rem;
+  min-height: 2.75rem;
+  cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: var(--mute); }
+button:disabled { opacity: 0.4; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #14151a; font-weight: 700; }
+button.danger { border-color: var(--bad); color: var(--bad); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.hint { margin: 0.8rem 0 0; color: var(--mute); font-size: 0.9rem; }
+.hint b { color: var(--text); font-weight: 600; }
+.empty { margin: 0.3rem 0 0; color: var(--mute); font-size: 0.9rem; }
+
+/* 今天 */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.6rem;
+  margin-top: 0.9rem;
+}
+.tile { background: var(--tile); border-radius: 8px; padding: 0.7rem 0.8rem; min-width: 0; }
+.tile-name { color: var(--mute); font-size: 0.85rem; }
+.tile-value { font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.tile-value.small-value { font-size: 1.1rem; line-height: 2.25rem; }
+.tile-note { color: var(--mute); font-size: 0.85rem; min-height: 1.3em; }
+.gain { color: var(--up); }
+.loss { color: var(--down); }
+
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem; }
+.two > div { min-width: 0; }
+
+table.fills { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+table.fills td { padding: 0.3rem 0.4rem 0.3rem 0; border-bottom: 1px solid var(--line); }
+table.fills td.num { text-align: right; }
+.side-buy { color: var(--up); font-weight: 700; }
+.side-sell { color: var(--down); font-weight: 700; }
+
+/* 一行一行的東西（漏錄檢查、今天發生的事、紀錄） */
+ul.lines, ul.checks { list-style: none; margin: 0; padding: 0; }
+ul.lines li {
+  display: flex;
+  gap: 0.6rem;
+  padding: 0.3rem 0 0.3rem 0.6rem;
+  border-left: 3px solid var(--line);
+  margin-bottom: 0.25rem;
+  user-select: text;
+  cursor: text;
+}
+ul.lines li .when { flex: none; color: var(--mute); font-variant-numeric: tabular-nums; }
+ul.lines li .who {
+  flex: none;
+  min-width: 3.2em;
+  text-align: center;
+  padding: 0 0.4rem;
+  border-radius: 4px;
+  background: var(--tile);
+  color: var(--mute);
+  font-size: 0.85rem;
+  align-self: flex-start;
+  margin-top: 0.1rem;
+}
+ul.lines li .what { min-width: 0; overflow-wrap: anywhere; }
+ul.lines li .times { color: var(--mute); margin-left: 0.4rem; white-space: nowrap; }
+ul.lines li.kind-check { border-left-color: var(--ok); }
+ul.lines li.kind-warn { border-left-color: var(--warn); }
+ul.lines li.kind-warn .what { color: var(--warn); }
+ul.lines li.kind-trouble { border-left-color: var(--bad); }
+ul.lines li.kind-trouble .what { color: var(--bad); }
+ul.lines li.kind-remote { border-left-color: var(--accent); }
+ul.lines li.serious { border-left-color: var(--warn); }
+
+ul.log { max-height: 26rem; overflow-y: auto; font-size: 0.9rem; }
+ul.log.important-only li.kind-normal { display: none; }
+
+.check-inline {
+  margin-left: auto;
+  font-weight: 400;
+  font-size: 0.9rem;
+  color: var(--mute);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+}
+.check-inline input { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
+
+/* 開機檢查 */
+ul.checks li { display: flex; gap: 0.6rem; padding: 0.45rem 0; border-bottom: 1px solid var(--line); }
+ul.checks li:last-child { border-bottom: 0; }
+ul.checks .mark {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #14151a;
+  background: var(--tone);
+  margin-top: 0.1rem;
+}
+ul.checks .check-title { font-weight: 600; }
+ul.checks .check-detail { color: var(--mute); font-size: 0.9rem; overflow-wrap: anywhere; user-select: text; }
+ul.checks li.tone-bad .check-detail, ul.checks li.tone-warn .check-detail { color: var(--text); }
+
+/* 開關 */
+.switch { display: flex; align-items: flex-start; gap: 0.7rem; cursor: pointer; }
+.switch input { width: 1.4rem; height: 1.4rem; margin-top: 0.15rem; accent-color: var(--accent); }
+.switch-words { display: flex; flex-direction: column; }
+.switch-title { font-weight: 600; }
+.switch-note { color: var(--mute); font-size: 0.9rem; }
+
+/* 交易程式開不起來時它最後印的東西 */
+.console { margin-top: 0.8rem; }
+.console-title { color: var(--mute); font-size: 0.85rem; }
+.console pre {
+  margin: 0.3rem 0 0;
+  padding: 0.6rem;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-family: Consolas, "Microsoft JhengHei UI", monospace;
+  font-size: 0.85rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 12rem;
+  overflow-y: auto;
+  user-select: text;
+}
+
+/* 按了按鈕卻沒成功時，底下跳出來的一行 */
+.toast-line {
+  position: fixed;
+  left: 50%;
+  bottom: 1rem;
+  transform: translateX(-50%);
+  max-width: calc(100% - 2rem);
+  padding: 0.6rem 1rem;
+  background: var(--tile);
+  border: 1px solid var(--bad);
+  border-radius: 8px;
+  color: var(--text);
+  z-index: 10;
+}
+
+dialog {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 1.1rem 1.2rem;
+  width: min(30rem, calc(100% - 2rem));
+}
+dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+dialog h3 { margin: 0 0 0.5rem; font-size: 1.15rem; color: var(--text); }
+dialog p { margin: 0; color: var(--mute); }
+
+/* 視窗拉窄（最窄 420）：一欄 */
+@media (max-width: 760px) {
+  .grid { grid-template-columns: 1fr; padding: 0.7rem 0.7rem 1.2rem; }
+  .tiles { grid-template-columns: 1fr 1fr; }
+  .two { grid-template-columns: 1fr; gap: 0; }
+  .top { padding: 0.7rem 0.8rem; }
+  .top-label { font-size: 1.3rem; }
+  .clock { font-size: 1.1rem; }
+  ul.lines li { flex-wrap: wrap; row-gap: 0.1rem; }
+  ul.lines li .what { flex-basis: 100%; }
+}
