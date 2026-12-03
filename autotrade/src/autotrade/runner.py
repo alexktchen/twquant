@@ -21,7 +21,9 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from autotrade.broker.base import Broker
 from autotrade.broker.sim import SimBroker
+from autotrade.broker.yuanta import ShadowBroker
 from autotrade.config import Config, ConfigError
 from autotrade.control import (
     INBOX_NAME,
@@ -303,7 +305,11 @@ class Runner:
             log.write(event)  # 日誌先寫，通知在後
             self._forward(event)
 
-        engine = Engine(self.cfg, self.strategy, SimBroker(self.cfg.sim), sink=sink)
+        broker: Broker = SimBroker(self.cfg.sim)
+        if self.cfg.yuanta is not None:
+            # 乾跑（A-009）：每一筆委託多講一行「真單會這樣送到元大」；成交與帳照舊是模擬的
+            broker = ShadowBroker(broker, self.cfg.yuanta, self.say)
+        engine = Engine(self.cfg, self.strategy, broker, sink=sink)
         if self.standby_at_start:
             engine.disarm()
         # 看門程式的停手檔（A-020）：啟動時已經有的那一份由上面的 stop_at 處理（或已解除），之後換了新的才再停

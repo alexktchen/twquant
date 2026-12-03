@@ -130,6 +130,11 @@ class AgentConfig:
     restart_wait_s: float  # 哪一支程序自己結束了，等幾秒重開（之後每次加倍）
     restart_wait_max_s: float  # 重開的間隔最長到幾秒
     steady_s: float  # 一支程序活過這麼久，重開的間隔就從頭算
+    # 檢查今天的行情有沒有漏錄（A-024）。兩個都沒設＝不檢查
+    record_late_s: float | None = (
+        None  # 開盤後這麼久還沒有第一筆就算開頭漏了；也是開盤、收盤後多久做檢查
+    )
+    record_gap_s: float | None = None  # 盤中兩筆之間隔超過這麼久就算中間漏了
 
 
 @dataclass(frozen=True)
@@ -140,6 +145,24 @@ class WatchdogConfig:
     heartbeat_stale_s: float  # 交易程式的心跳超過這麼久沒更新就算出事
     tick_stale_s: float  # 盤中行情超過這麼久沒有新的就算出事
     stop_grace_s: float  # 收到遠端緊急停止後，等主程式這麼久；它沒回報就由看門程式處理
+
+
+@dataclass(frozen=True)
+class YuantaConfig:
+    """元大下單（A-009）。現在只有乾跑：組出委託欄位、講一行，不送出。"""
+
+    product: str  # 元大的商品代號前三碼，例 TMF（微台）；月份由程式照日期接上
+    offset: str  # 新平倉：""＝自動、"0"＝新倉、"1"＝平倉、"2"＝當沖
+    market_type: str  # 市價單用哪一種：M＝市價、P＝一定範圍市價
+    market_cond: str  # 市價單的委託條件：I＝IOC、F＝FOK（元大規定市價不能用 ROD）
+    limit_cond: str  # 限價單的委託條件：R＝ROD、I＝IOC、F＝FOK
+    dry_run: bool  # true＝只講「會怎麼送」，不送出。真的送出的程式還沒寫，設 false 會拒絕啟動
+
+
+YUANTA_OFFSETS = ("", "0", "1", "2")
+YUANTA_MARKET_TYPES = ("M", "P")
+YUANTA_MARKET_CONDS = ("I", "F")
+YUANTA_LIMIT_CONDS = ("R", "I", "F")
 
 
 @dataclass(frozen=True)
@@ -194,6 +217,7 @@ class Config:
     notify_push: NotifyPushConfig | None = None
     agent: AgentConfig | None = None
     watchdog: WatchdogConfig | None = None
+    yuanta: YuantaConfig | None = None
 
 
 def _need(table: dict[str, Any], key: str, where: str) -> Any:
@@ -417,7 +441,15 @@ def parse_config(raw: dict[str, Any]) -> Config:
             restart_wait_s=float(_need(a, "restart_wait_s", "agent")),
             restart_wait_max_s=float(_need(a, "restart_wait_max_s", "agent")),
             steady_s=float(_need(a, "steady_s", "agent")),
+            record_late_s=None if a.get("record_late_s") is None else float(a["record_late_s"]),
+            record_gap_s=None if a.get("record_gap_s") is None else float(a["record_gap_s"]),
         )
+        if (agent.record_late_s is None) != (agent.record_gap_s is None):
+            raise ConfigError(
+                "[agent] record_late_s 與 record_gap_s 要一起設（或都不設＝不檢查漏錄）"
+            )
+        if any(v is not None and v <= 0 for v in (agent.record_late_s, agent.record_gap_s)):
+            raise ConfigError(f"[agent] record_late_s、record_gap_s 要大於 0：{agent}")
         if mode == "live" and agent.arm_at_open:
             raise ConfigError("真單模式不准設 [agent] arm_at_open = true：每天要人按「啟動」才交易")
         if agent.trader_start >= session.start:
@@ -443,6 +475,35 @@ def parse_config(raw: dict[str, Any]) -> Config:
                 "[watchdog] heartbeat_stale_s 至少要是 [control] poll_s 的兩倍"
                 f"（不然正常的間隔也會被當成沒心跳）：{watchdog}"
             )
+    yuanta = None
+    if "yuanta" in raw:
+        y = raw["yuanta"]
+        dry_run = _need(y, "dry_run", "yuanta")
+        if not isinstance(dry_run, bool):
+            raise ConfigError(f"[yuanta] dry_run 要是 true 或 false：{dry_run!r}")
+        yuanta = YuantaConfig(
+            product=str(_need(y, "product", "yuanta")),
+            offset=str(_need(y, "offset", "yuanta")),
+            market_type=str(_need(y, "market_type", "yuanta")),
+            market_cond=str(_need(y, "market_cond", "yuanta")),
+            limit_cond=str(_need(y, "limit_cond", "yuanta")),
+            dry_run=dry_run,
+        )
+        for name, value, allowed in (
+            ("offset", yuanta.offset, YUANTA_OFFSETS),
+            ("market_type", yuanta.market_type, YUANTA_MARKET_TYPES),
+            ("market_cond", yuanta.market_cond, YUANTA_MARKET_CONDS),
+            ("limit_cond", yuanta.limit_cond, YUANTA_LIMIT_CONDS),
+        ):
+            if value not in allowed:
+                raise ConfigError(f"[yuanta] {name} 要是 {allowed} 其中之一，拿到 {value!r}")
+        if not yuanta.product.isalnum():
+            raise ConfigError(f"[yuanta] product 要是商品代號（英數字），拿到 {yuanta.product!r}")
+        if not yuanta.dry_run:
+            raise ConfigError(
+                "[yuanta] dry_run = false 現在不能用：真的把委託送到元大的程式還沒寫"
+                "（元大測試主機還連不到，D-222：測試環境沒通之前不對正式帳戶送單）"
+            )
     return Config(
         mode=mode,
         contract=contract,
@@ -456,6 +517,7 @@ def parse_config(raw: dict[str, Any]) -> Config:
         notify_push=notify_push,
         agent=agent,
         watchdog=watchdog,
+        yuanta=yuanta,
     )
 
 

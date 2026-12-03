@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "主視窗：只能收事件、叫這個程式自己的六個指令。沒有檔案、網路、命令列的權限。",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

@@ -1,0 +1,98 @@
+name: autotrade-desktop
+
+# 桌面程式（autotrade/desktop，SPEC A-025）的閘門與安裝檔。
+# Rust 的程式要在 Windows 上才編得起來；這裡同時是「沒有裝 Rust 的電腦」拿安裝檔的地方：
+# 跑完之後到這一次執行的頁面最下面下載 twquant-desktop-installer。
+# 也盯著 Python 那一半的幾個檔：兩邊約好的檔名與記號對不起來時，這裡的測試會紅。
+
+on:
+  push:
+    paths:
+      - "autotrade/desktop/**"
+      - ".github/workflows/autotrade-desktop.yml"
+      - "autotrade/src/autotrade/agent.py"
+      - "autotrade/src/autotrade/cli.py"
+      - "autotrade/src/autotrade/control.py"
+      - "autotrade/src/autotrade/engine.py"
+      - "autotrade/src/autotrade/jobs.py"
+      - "autotrade/src/autotrade/tickrelay.py"
+  workflow_dispatch:
+
+concurrency:
+  group: autotrade-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: autotrade/desktop
+    steps:
+      # 檔案照 repo 裡的樣子拿（不要換成 Windows 的換行），格式檢查與測試才跟別的電腦一樣
+      - name: 換行不要轉
+        working-directory: ${{ github.workspace }}
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: autotrade/desktop
+
+      # 每一步都跑完再一起判定，一次就看得到全部的問題
+      - name: 格式（cargo fmt）
+        id: fmt
+        continue-on-error: true
+        run: cargo fmt --all -- --check
+      - name: 格式不對的話，把該怎麼改存成檔
+        if: steps.fmt.outcome == 'failure'
+        shell: bash
+        run: |
+          cargo fmt --all
+          git diff > fmt.patch
+          git checkout -- .
+      - uses: actions/upload-artifact@v4
+        if: steps.fmt.outcome == 'failure'
+        with:
+          name: fmt-patch
+          path: autotrade/desktop/fmt.patch
+
+      - name: 靜態檢查（cargo clippy）
+        id: clippy
+        continue-on-error: true
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: 測試（cargo test）
+        id: test
+        continue-on-error: true
+        run: cargo test -p shell-core --locked
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 安裝檔（tauri build）
+        id: bundle
+        continue-on-error: true
+        run: |
+          npm ci
+          npx tauri build
+      - uses: actions/upload-artifact@v4
+        if: steps.bundle.outcome == 'success'
+        with:
+          name: twquant-desktop-installer
+          path: autotrade/desktop/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+
+      - name: 判定
+        shell: bash
+        run: |
+          echo "fmt=${{ steps.fmt.outcome }} clippy=${{ steps.clippy.outcome }} test=${{ steps.test.outcome }} bundle=${{ steps.bundle.outcome }}"
+          test "${{ steps.fmt.outcome }}" = success
+          test "${{ steps.clippy.outcome }}" = success
+          test "${{ steps.test.outcome }}" = success
+          test "${{ steps.bundle.outcome }}" = success

@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>twquant 交易程式</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="top-lamp tone-off" id="top-lamp">
+      <span class="dot" aria-hidden="true"></span>
+      <div class="top-words">
+        <div class="top-label" id="top-label">正在讀取…</div>
+        <div class="top-detail" id="top-detail"></div>
+      </div>
+    </div>
+    <div class="top-side">
+      <div class="clock" id="clock">--:--:--</div>
+      <div class="mute" id="today"></div>
+    </div>
+  </header>
+
+  <main class="grid">
+    <section class="card" id="card-agent">
+      <h2><span class="glyph" aria-hidden="true">▶</span>交易程式</h2>
+      <div class="lamp-row tone-off" id="agent-lamp">
+        <span class="dot" aria-hidden="true"></span>
+        <div>
+          <div class="lamp-label" id="agent-label">—</div>
+          <div class="lamp-detail" id="agent-detail"></div>
+        </div>
+      </div>
+      <div class="buttons">
+        <button type="button" class="primary" id="btn-start" disabled>打開交易程式</button>
+        <button type="button" id="btn-stop" disabled>關掉交易程式</button>
+      </div>
+      <p class="hint">打開＝讓它在這台電腦跑起來、接行情、聽網站的指令。<b>要不要自動下單，在網站上決定</b>，這裡沒有下單的按鈕。</p>
+      <div class="console hidden" id="console">
+        <div class="console-title">它最後印出來的幾行</div>
+        <pre id="console-lines"></pre>
+      </div>
+    </section>
+
+    <section class="card" id="card-heart">
+      <h2><span class="glyph" aria-hidden="true">♥</span>心跳</h2>
+      <div class="lamp-row tone-off" id="heart-lamp">
+        <span class="dot" aria-hidden="true"></span>
+        <div>
+          <div class="lamp-label" id="heart-label">—</div>
+          <div class="lamp-detail" id="heart-detail"></div>
+        </div>
+      </div>
+      <h2 class="sub"><span class="glyph" aria-hidden="true">●</span>行情有沒有漏錄</h2>
+      <ul class="lines" id="record"></ul>
+      <p class="empty" id="record-empty">今天還沒有檢查紀錄（開盤後兩分鐘、收盤後各檢查一次）。</p>
+    </section>
+
+    <section class="card wide" id="card-day">
+      <h2><span class="glyph" aria-hidden="true">■</span>今天<span class="badge" id="day-mode"></span><span class="mute small" id="day-what"></span></h2>
+      <p class="empty" id="day-note"></p>
+      <div id="day-body" class="hidden">
+        <div class="lamp-row tone-off" id="day-lamp">
+          <span class="dot" aria-hidden="true"></span>
+          <div>
+            <div class="lamp-label" id="day-label">—</div>
+            <div class="lamp-detail" id="day-detail"></div>
+          </div>
+        </div>
+        <div class="tiles">
+          <div class="tile"><div class="tile-name">今天損益</div><div class="tile-value" id="k-pnl">—</div><div class="tile-note" id="k-pnl-note"></div></div>
+          <div class="tile"><div class="tile-name">部位</div><div class="tile-value small-value" id="k-pos">—</div><div class="tile-note" id="k-open"></div></div>
+          <div class="tile"><div class="tile-name">進場次數</div><div class="tile-value" id="k-entries">—</div><div class="tile-note" id="k-costs"></div></div>
+          <div class="tile"><div class="tile-name">最新成交價</div><div class="tile-value" id="k-last">—</div><div class="tile-note" id="k-last-time"></div></div>
+        </div>
+        <div class="two">
+          <div>
+            <h3>成交</h3>
+            <table class="fills" id="fills"><tbody></tbody></table>
+            <p class="empty" id="fills-empty">今天還沒有成交。</p>
+          </div>
+          <div>
+            <h3>今天發生的事</h3>
+            <ul class="lines" id="events"></ul>
+            <p class="empty" id="events-empty">沒有需要注意的事。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" id="card-checks">
+      <h2><span class="glyph" aria-hidden="true">✓</span>開機檢查</h2>
+      <ul class="checks" id="checks"></ul>
+    </section>
+
+    <section class="card" id="card-more">
+      <h2><span class="glyph" aria-hidden="true">⚙</span>設定與捷徑</h2>
+      <label class="switch">
+        <input type="checkbox" id="autostart" disabled>
+        <span class="switch-words">
+          <span class="switch-title">開機自動啟動</span>
+          <span class="switch-note" id="autostart-note">登入 Windows 後自己開起來，待在右下角。</span>
+        </span>
+      </label>
+      <div class="buttons">
+        <button type="button" id="btn-site">打開交易網站</button>
+        <button type="button" id="btn-data">打開紀錄資料夾</button>
+        <button type="button" id="btn-install">打開安裝資料夾</button>
+      </div>
+      <p class="hint">開始自動交易、暫停、平倉、緊急停止都在<b>交易網站</b>上。關掉這個視窗只是收到右下角，交易程式會繼續跑。</p>
+      <div class="buttons">
+        <button type="button" class="danger" id="btn-quit">整個結束…</button>
+      </div>
+      <p class="mute small" id="version"></p>
+    </section>
+
+    <section class="card wide" id="card-log">
+      <h2><span class="glyph" aria-hidden="true">≡</span>紀錄
+        <label class="check-inline"><input type="checkbox" id="only-important"> 只看要注意的</label>
+      </h2>
+      <ul class="lines log" id="log"></ul>
+      <p class="empty" id="log-empty">還沒有紀錄。</p>
+    </section>
+  </main>
+
+  <div class="toast-line hidden" id="problem"></div>
+
+  <dialog id="ask">
+    <h3 id="ask-title"></h3>
+    <p id="ask-text"></p>
+    <div class="buttons end">
+      <button type="button" id="ask-no">先不要</button>
+      <button type="button" class="danger" id="ask-yes"></button>
+    </div>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>
