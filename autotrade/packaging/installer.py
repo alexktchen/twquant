@@ -4,20 +4,20 @@ twquant 交易 agent 的安裝程式（A-023 的 Python 版）。`build.py --ins
 
 只裝給現在這個使用者，不需要系統管理員權限：
   - 程式放在 %LOCALAPPDATA%\\Programs\\twquant-agent（可用 --dir 換）
-  - 開始功能表與桌面各一個捷徑「twquant 交易 agent」（雙擊＝照 launch.toml 開常駐的 agent）
+  - 不建捷徑：2026-12-03 起由桌面程式「twquant 交易程式」（autotrade/desktop）來開它。
+    以前的版本建過的捷徑（開黑色視窗那個），安裝或更新時會順手拿掉
   - 「新增或移除程式」裡看得到，可以解除安裝
 已經有的 launch.toml 與 configs 裡的設定檔不會被蓋掉（重裝、更新都留著你改過的）。紀錄與資料不在安裝資料夾裡，解除安裝不會動。
 
   twquant-agent-setup.exe                安裝（會先問一次）
   twquant-agent-setup.exe --silent       不問、不跳視窗
   twquant-agent-setup.exe --uninstall    解除安裝
-  --dir <資料夾>、--no-shortcuts、--no-register：測試用
+  --dir <資料夾>、--no-register：測試用
 """
 
 from __future__ import annotations
 
 import argparse
-import base64
 import contextlib
 import ctypes
 import os
@@ -29,6 +29,7 @@ from pathlib import Path
 
 APP = "twquant-agent"
 TITLE = "twquant 交易 agent"
+DESKTOP_APP = "twquant 交易程式"  # 開它的桌面程式（autotrade/desktop），裝好之後叫使用者去開這個
 EXE = f"{APP}.exe"
 SETUP = f"{APP}-setup.exe"
 KEEP = ("launch.toml",)  # 已經有就不蓋
@@ -62,32 +63,20 @@ def ask(text: str) -> bool:
     )
 
 
-def powershell(script: str) -> None:
-    """跑一小段 PowerShell（建捷徑用）。用編碼過的指令，中文路徑才不會壞。"""
-    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
-    subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-        check=True,
-        capture_output=True,
-    )
-
-
-def shortcut_paths() -> list[Path]:
-    """捷徑放哪：開始功能表與桌面。"""
+def old_shortcut_paths() -> list[Path]:
+    """以前的版本把捷徑建在哪：開始功能表與桌面（桌面可能被 OneDrive 接管，兩個位置都看）。"""
+    home = Path(os.environ["USERPROFILE"])
     start = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
-    desktop = Path(os.environ["USERPROFILE"]) / "Desktop"
-    return [start / f"{TITLE}.lnk", desktop / f"{TITLE}.lnk"]
+    return [
+        folder / f"{TITLE}.lnk"
+        for folder in (start, home / "Desktop", home / "OneDrive" / "Desktop")
+    ]
 
 
-def make_shortcuts(target: Path) -> None:
-    """建捷徑：雙擊＝`twquant-agent.exe launch`，在安裝資料夾裡跑。"""
-    for link in shortcut_paths():
-        link.parent.mkdir(parents=True, exist_ok=True)
-        powershell(
-            f"$s = (New-Object -ComObject WScript.Shell).CreateShortcut('{link}'); "
-            f"$s.TargetPath = '{target / EXE}'; $s.Arguments = 'launch'; "
-            f"$s.WorkingDirectory = '{target}'; $s.Description = '{TITLE}'; $s.Save()"
-        )
+def remove_old_shortcuts() -> None:
+    """拿掉以前的版本建的捷徑。現在不建了：agent 由桌面程式開，那個捷徑只會開出一個黑色視窗。"""
+    for link in old_shortcut_paths():
+        link.unlink(missing_ok=True)
 
 
 def register(target: Path, version: str) -> None:
@@ -123,7 +112,7 @@ def kept(name: str, target: Path) -> bool:
     return mine and (target / name).exists()
 
 
-def install(target: Path, silent: bool, shortcuts: bool, registry: bool) -> int:
+def install(target: Path, silent: bool, registry: bool) -> int:
     """安裝或更新。"""
     version = bundled("VERSION").read_text(encoding="utf-8").strip()
     if not silent and not ask(
@@ -150,15 +139,14 @@ def install(target: Path, silent: bool, shortcuts: bool, registry: bool) -> int:
             MB_ICONERROR,
         )
         return 2
-    if shortcuts:
-        make_shortcuts(target)
+    remove_old_shortcuts()
     if registry:
         register(target, version)
     note = f"\n\n沒有動到你原本的：{'、'.join(skipped)}" if skipped else ""
     say(
         f"裝好了：{target}{note}\n\n"
         f"第一次用請先看一下 {target / 'launch.toml'} 裡的路徑對不對，"
-        f"再從開始功能表或桌面開「{TITLE}」。",
+        f"再打開「{DESKTOP_APP}」，由它把 agent 開起來。",
         silent,
     )
     return 0
@@ -173,8 +161,7 @@ def uninstall(target: Path, silent: bool) -> int:
         f"要解除安裝「{TITLE}」嗎？\n\n{target}\n\n交易的紀錄與資料不會被刪。"
     ):
         return 1
-    for link in shortcut_paths():
-        link.unlink(missing_ok=True)
+    remove_old_shortcuts()
     unregister()
     me = Path(sys.executable).resolve()
     try:
@@ -217,7 +204,6 @@ def main() -> int:
     )
     parser.add_argument("--silent", action="store_true", help="不問、不跳視窗")
     parser.add_argument("--uninstall", action="store_true", help="解除安裝")
-    parser.add_argument("--no-shortcuts", action="store_true", help="不建捷徑（測試用）")
     parser.add_argument(
         "--no-register", action="store_true", help="不登記到「新增或移除程式」（測試用）"
     )
@@ -225,7 +211,7 @@ def main() -> int:
     target = (args.dir or default_dir()).resolve()
     if args.uninstall:
         return uninstall(target, args.silent)
-    return install(target, args.silent, not args.no_shortcuts, not args.no_register)
+    return install(target, args.silent, not args.no_register)
 
 
 if __name__ == "__main__":
