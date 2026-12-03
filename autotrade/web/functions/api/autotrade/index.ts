@@ -1,10 +1,11 @@
 // GET /api/autotrade?mode=sim|live&day=YYYY-MM-DD：程式交易的狀態（autotrade A-005）。一次回日期清單、那一天的整份狀態（沒給 day＝最新一天），
-// 以及遠端停止的現況（A-011）：今天最新的一筆停止指令、每支程式的回報與心跳——不管看的是哪個分頁，模擬與真單的都回。
+// 元大帳戶的餘額（A-026），以及遠端停止的現況（A-011）：今天最新的一筆停止指令、每支程式的回報與心跳——不管看的是哪個分頁，模擬與真單的都回。
 // 只給管理員（Cloudflare Access 簽的登入＋名單，_lib/access.ts）；權限一定在讀資料庫之前擋。這支只讀；送出停止在 ./stop.ts。
 // 表還沒建、或還沒有任何紀錄 → 回空的（days: []、current: null、stop: null、listeners: {}），不是錯誤。盤中會變，不進暫存。
 import { admit } from '../../_lib/access'
 import { fail, guarded, type Env } from '../../_lib/db'
 import { AUTOTRADE_DAYS_LIMIT, controlView, envelope, modeOk, taipeiToday, type AutotradeDayRow } from '../../_lib/autotrade'
+import { accountView } from '../../_lib/autotrade_account'
 import { busView, withBus } from '../../_lib/autotrade_bus'
 import { requestsView } from '../../_lib/autotrade_remote'
 import { dayOk, rawJson, readRows } from '../../_lib/http'
@@ -31,7 +32,9 @@ const handle: PagesFunction<Env> = async ({ request, env }) => {
     const remote = await readRows(() => requestsView(db, taipeiToday(Date.now())))
     // 啟動／停止（A-019）在另一張表：併進同一份清單；那張表還沒建就只有原本的
     const bus = await readRows(() => busView(db, taipeiToday(Date.now())))
-    return rawJson(envelope(days, rows[0]?.body ?? null, control[0] ?? null, withBus(remote[0] ?? null, bus[0] ?? null)))
+    // 元大帳戶的餘額（A-026）：跟看哪個分頁無關；表還沒建就是 null
+    const account = await readRows(() => accountView(db))
+    return rawJson(envelope(days, rows[0]?.body ?? null, control[0] ?? null, withBus(remote[0] ?? null, bus[0] ?? null), account[0]?.body ?? null))
   })
 }
 

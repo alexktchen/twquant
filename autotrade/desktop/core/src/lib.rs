@@ -5,6 +5,7 @@
 //!
 //! 它不下單、不武裝、不連資料庫、不讀放金鑰的那個檔（AC13，`tests/guard.rs` 守著）。
 
+pub mod account;
 pub mod alerts;
 pub mod clock;
 pub mod detect;

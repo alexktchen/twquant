@@ -21,6 +21,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
+from autotrade.account import ACCOUNT_DDL, ACCOUNT_UPSERT, account_row
 from autotrade.bell import CHANNEL, Bell
 from autotrade.bus import (
     BUS_ACTIONS,
@@ -178,6 +179,18 @@ BEAT_SQL = (
 TIMEOUT_SQL = (
     "SELECT set_config('statement_timeout', %s, true), set_config('lock_timeout', %s, true)"
 )
+
+
+class AccountDb(Protocol):
+    """元大帳戶的餘額（A-026）送上雲端的那一路。"""
+
+    def ensure_account(self) -> None:
+        """確保表在。"""
+        ...
+
+    def push_account(self, row: tuple[str, str, str]) -> None:
+        """寫一列（帳號末碼、內容、更新時間）。"""
+        ...
 
 
 class RelayDb(Protocol):
@@ -374,6 +387,15 @@ class PgRelayDb:
         """把一份狀態寫進 serving.autotrade_status（表由 push_status.py 或 twquant 建）。"""
         self._run(STATUS_UPSERT, row)
 
+    def ensure_account(self) -> None:
+        """確保帳戶餘額的表在（A-026）。"""
+        for statement in ACCOUNT_DDL:
+            self._ddl(statement)
+
+    def push_account(self, row: tuple[str, str, str]) -> None:
+        """寫一列帳戶餘額。"""
+        self._run(ACCOUNT_UPSERT, row)
+
 
 def open_pg(dsn: str, timeout_s: float) -> PgRelayDb:
     """用連線字串建立資料庫連線。需要 psycopg（pip install "autotrade[web]"）。"""
@@ -405,6 +427,7 @@ class RelayReport:
     shipped: int
     status_pushed: bool
     error: str | None
+    account_pushed: bool = False
 
 
 @dataclass
@@ -421,7 +444,11 @@ class Relay:
     requests: RequestDb | None = None
     # 訊息匯流排（A-019）那一路：啟動／停止；沒給就不拿
     bus: BusDb | None = None
+    # 元大帳戶的餘額（A-026）：account 是 account 指令寫的檔，accounts 是送上去的那一路；兩個都給才送
+    account: Path | None = None
+    accounts: AccountDb | None = None
     _ensured: bool = False
+    _account_mtime: float | None = None
     _day: date | None = None
     _shipped: int = 0
     _status_mtime: float | None = None
@@ -548,8 +575,25 @@ class Relay:
             other_error = str(exc)
         except (ValueError, KeyError, TypeError) as exc:
             other_error = f"狀態檔的內容不對：{exc}"
-        error = poll_error or ship_error or other_error
-        return RelayReport(error is None, len(commands), shipped, pushed, error)
+        account_pushed, account_error = False, None
+        try:
+            account_pushed = self._push_account()
+        except ControlError as exc:
+            account_error = f"帳戶餘額沒送上去：{exc}"
+        except (ValueError, KeyError, TypeError) as exc:
+            account_error = f"帳戶檔的內容不對：{exc}"
+        error = poll_error or ship_error or other_error or account_error
+        return RelayReport(error is None, len(commands), shipped, pushed, error, account_pushed)
+
+    def _push_account(self) -> bool:
+        if self.account is None or self.accounts is None or not self.account.exists():
+            return False
+        mtime = self.account.stat().st_mtime
+        if mtime == self._account_mtime:
+            return False
+        self.accounts.push_account(account_row(self.account.read_text(encoding="utf-8")))
+        self._account_mtime = mtime
+        return True
 
     def _push_status(self) -> bool:
         if self.status is None or not self.status.exists():

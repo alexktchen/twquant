@@ -81,6 +81,48 @@ export type AutoEnvelope = {
   /** 今天最近幾筆遙控指令（新的在前）；表還沒建的時候沒有這一欄 */
   requests?: RemoteRequest[]
   remote?: RemoteBeat | null
+  /** 元大帳戶的餘額（A-026）；舊版伺服器沒有這一欄 */
+  account?: AccountSnap | null
+}
+
+/** 元大帳戶的餘額（autotrade account.py 的 snapshot；age_s 是資料庫算的幾秒以前寫的）。金額是元。 */
+export type AccountSnap = {
+  schema: number
+  account: string
+  branch: string
+  updated_at: string
+  ok: boolean
+  error: string | null
+  checked_at: string | null
+  numbers: {
+    equity: number
+    available: number
+    withdrawable: number
+    initial_margin: number
+    maintenance_margin: number
+    risk_rate: number
+    open_pnl: number
+    closed_pnl: number
+    commission: number
+    tax: number
+    balance: number
+    margin_call: number
+    order_margin: number
+  } | null
+  open_lots: number | null
+  age_s: number
+}
+
+/** 帳戶檔多久沒更新就算舊了（agent 預設每 5 分鐘查一次，寬限到三輪）。 */
+export const ACCOUNT_STALE_S = 900
+
+/** 帳戶那一塊的燈：查得到又夠新＝綠；最後一次沒查到或太久沒更新＝黃；沒有資料＝灰。elapsed＝拿到資料之後又過了幾秒。 */
+export function accountLamp(a: AccountSnap | null | undefined, elapsed: number): Lamp {
+  if (!a) return { tone: 'off', label: '還沒有元大帳戶的資料', detail: '電腦上的 agent 設定檔要有 [account] 那一段' }
+  const age = a.age_s + elapsed
+  if (age > ACCOUNT_STALE_S) return { tone: 'warn', label: '帳戶資料是舊的', detail: `${Math.round(age / 60)} 分鐘沒更新（電腦或 agent 沒開？）` }
+  if (!a.ok) return { tone: 'warn', label: '這一次沒查到', detail: a.error ?? '' }
+  return { tone: 'ok', label: '已查到', detail: '' }
 }
 
 /** 這一版網站認得的狀態版本（autotrade export.py 的 SCHEMA）。 */

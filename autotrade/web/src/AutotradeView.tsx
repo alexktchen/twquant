@@ -1,6 +1,6 @@
 // 程式交易（autotrade A-005、A-011）：獨立交易系統寫出來的狀態，加上一顆遠端緊急停止（D-225）。
 // 這個檔案裡除了緊急停止以外都只能看；沒有解除緊急停止的按鈕，也不要加。遙控按鈕（D-229）在 ./RemoteBar.tsx。
-import { Activity, Bell, OctagonX, ReceiptText } from 'lucide-react'
+import { Activity, Bell, Landmark, OctagonX, ReceiptText } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { fetchAutotrade, sendAutotradeStop } from './api'
 import {
@@ -42,6 +42,8 @@ import {
   type AutoMode,
   type AutoStatus,
   type StopLine,
+  accountLamp,
+  type AccountSnap,
 } from './autotrade'
 import { PRODUCT_NAME, shouldPoll, tone, yuan } from './helpers'
 import { RemoteBar, type CommandSent } from './RemoteBar'
@@ -160,6 +162,40 @@ function Days({ days, mode }: { days: AutoDayRow[]; mode: AutoMode }) {
             <span>{cum[cum.length - 1].day}</span>
           </p>
         </>
+      )}
+    </Section>
+  )
+}
+
+/** 元大帳戶的餘額（A-026）：不分模擬、真單，都是你在元大的那個帳戶。只能看。 */
+function Account({ a, elapsed }: { a: AccountSnap | null | undefined; elapsed: number }) {
+  const l = accountLamp(a, elapsed)
+  const n = a?.numbers ?? null
+  return (
+    <Section icon={Landmark} title="元大帳戶" meta={a ? `${a.account}・${a.checked_at ? `查到 ${clock(a.checked_at)}` : '還沒查到過'}` : undefined}>
+      {(l.tone !== 'ok' || n === null) && (
+        <div className={`cq-at-lamp ${l.tone}`} role="status">
+          <i aria-hidden="true" />
+          <b>{l.label}</b>
+          {l.detail && <span>{l.detail}</span>}
+        </div>
+      )}
+      {n !== null && (
+        <div className="cq-tiles cq-at-tiles">
+          <Kpi label="權益數" value={yuan(n.equity)} sub={`本日餘額 ${yuan(n.balance)}`} />
+          <Kpi label="可用保證金" value={yuan(n.available)} tone={n.available <= 0 ? 'down' : 'plain'} sub={`可出金 ${yuan(n.withdrawable)}`} />
+          <Kpi
+            label="未平倉"
+            value={a?.open_lots === null || a?.open_lots === undefined ? '—' : `${a.open_lots} 口`}
+            sub={`浮動損益 ${yuan(n.open_pnl)}・今日平倉 ${yuan(n.closed_pnl)}`}
+          />
+          <Kpi
+            label="保證金"
+            value={`${yuan(n.initial_margin)}`}
+            tone={n.margin_call > 0 ? 'down' : 'plain'}
+            sub={n.margin_call > 0 ? `要追繳 ${yuan(n.margin_call)}` : `維持 ${yuan(n.maintenance_margin)}・風險指標 ${n.risk_rate.toFixed(0)}%`}
+          />
+        </div>
       )}
     </Section>
   )
@@ -336,12 +372,12 @@ export function AutotradeView({ refresh }: { refresh: number }) {
   }, [fast])
 
   const sent = (r: Pick<AutoEnvelope, 'stop' | 'listeners'>) =>
-    take({ days: data?.days ?? [], current, stop: r.stop, listeners: r.listeners, requests: data?.requests, remote: data?.remote })
-  const sentCommand = (r: CommandSent) => take({ days: data?.days ?? [], current, stop: data?.stop ?? null, listeners: data?.listeners ?? {}, requests: r.requests, remote: r.remote })
+    take({ days: data?.days ?? [], current, stop: r.stop, listeners: r.listeners, requests: data?.requests, remote: data?.remote, account: data?.account })
+  const sentCommand = (r: CommandSent) => take({ days: data?.days ?? [], current, stop: data?.stop ?? null, listeners: data?.listeners ?? {}, requests: r.requests, remote: r.remote, account: data?.account })
   const pick = (m: AutoMode) => {
     if (m === mode) return
     // 緊急停止那一塊跟看哪個分頁無關：留著，等新資料來再換（不然切分頁的那一下會變成「不知道」）
-    setData((d) => (d === null ? null : { days: [], current: null, stop: d.stop, listeners: d.listeners, requests: d.requests, remote: d.remote }))
+    setData((d) => (d === null ? null : { days: [], current: null, stop: d.stop, listeners: d.listeners, requests: d.requests, remote: d.remote, account: d.account }))
     setDay(null)
     setLoading(true)
     setMode(m)
@@ -365,6 +401,7 @@ export function AutotradeView({ refresh }: { refresh: number }) {
           </p>
         )
       })()}
+      <Account a={data?.account} elapsed={elapsed} />
       <StopBar lines={lines} pressed={(data?.stop ?? null) !== null} onSent={sent} reread={() => fetchAutotrade(mode, day ?? undefined)} />
       <RemoteBar key={mode} mode={mode} buttons={buttons} lines={known ? requestLines(requests, mode, elapsed) : []} onSent={sentCommand} state={armedText(armed)} />
       {err && <p className="cq-err">{err}</p>}

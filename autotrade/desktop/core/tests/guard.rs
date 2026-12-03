@@ -225,6 +225,10 @@ fn test_ac4_file_names_and_marks_match_the_python_side_word_for_word() {
             format!("STATUS_NAME = \"{}\"", names::STATUS_NAME),
         ),
         ("jobs.py", format!("TICKS_NAME = \"{}\"", names::TICKS_NAME)),
+        (
+            "account.py",
+            format!("ACCOUNT_NAME = \"{}\"", names::ACCOUNT_NAME),
+        ),
         ("jobs.py", format!("HEADLINE = \"{}\"", names::HEADLINE)),
         (
             "control.py",
