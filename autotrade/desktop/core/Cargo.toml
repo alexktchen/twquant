@@ -1,0 +1,11 @@
+[package]
+name = "shell-core"
+description = "twquant 交易程式（桌面程式）的純邏輯：不依賴視窗，cargo test 測的就是這裡（SPEC A-025）"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
