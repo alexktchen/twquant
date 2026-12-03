@@ -313,3 +313,12 @@ dialog p { margin: 0; color: var(--mute); }
   ul.lines li { flex-wrap: wrap; row-gap: 0.1rem; }
   ul.lines li .what { flex-basis: 100%; }
 }
+
+/* 交易商品（AC15）：兩個並排的選項，選中的那個填滿 */
+.setting { display: flex; flex-direction: column; gap: 0.4rem; margin-bottom: 0.9rem; }
+.segmented { display: inline-flex; align-self: flex-start; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.segmented button { border: 0; border-radius: 0; min-width: 5.5rem; font-size: 1.05rem; }
+.segmented button + button { border-left: 1px solid var(--line); }
+.segmented button.on { background: var(--accent); color: #14151a; font-weight: 700; }
+.product-now { margin: 0.2rem 0 0.6rem; }
+.product-now b { color: var(--accent); }

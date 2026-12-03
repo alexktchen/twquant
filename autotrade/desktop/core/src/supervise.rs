@@ -3,6 +3,8 @@
 //! 這裡只有判斷，不真的開程序：真的那一半（Windows）實作 [`Host`]，測試用假的。
 //! 「開始／停止自動交易」不在這裡——那是交易程式裡待命／運作的切換，只能從網站按。
 
+use std::path::{Path, PathBuf};
+
 /// 重開與關掉要用的秒數（從設定來）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Timing {
@@ -23,8 +25,8 @@ pub enum Alive {
 
 /// 真的去碰程序的那一半。
 pub trait Host {
-    /// 把交易程式開起來，回傳它的編號。
-    fn spawn(&mut self) -> Result<u32, String>;
+    /// 把交易程式開起來，回傳它的編號。`launch_file`＝要它照哪一份啟動設定檔開（None＝它自己旁邊的 launch.toml）。
+    fn spawn(&mut self, launch_file: Option<&Path>) -> Result<u32, String>;
     /// 這個編號的交易程式還在不在。
     fn alive(&mut self, pid: u32) -> Alive;
     /// 請它自己收尾（等於在它的視窗按 Ctrl+C）。
@@ -42,6 +44,8 @@ pub struct Seen {
     pub ready: Result<(), String>,
     /// 今天的資料夾裡有沒有剛更新過的心跳檔／指令檔（有人在跑的跡象）
     pub activity_fresh: bool,
+    /// 要交易程式照哪一份啟動設定檔開（選了小台時是產生的那一份；None＝它自己旁邊的 launch.toml）
+    pub launch_file: Option<PathBuf>,
 }
 
 /// 現在在哪一步。
@@ -188,7 +192,7 @@ impl Supervisor {
             self.block(reason.clone(), out);
             return;
         }
-        match host.spawn() {
+        match host.spawn(seen.launch_file.as_deref()) {
             Ok(pid) => {
                 self.phase = Phase::Running {
                     pid: Some(pid),
@@ -314,6 +318,14 @@ impl Supervisor {
         }
     }
 
+    /// 換了交易商品：請它自己收尾，收完再照新的設定開（AC15）。只從心跳檔知道的那一種關不了，下次開才會換。
+    pub fn request_restart(&mut self, host: &mut dyn Host, now: i64) -> Vec<Event> {
+        let out = self.request_stop(host, now);
+        self.want = true;
+        self.wait_s = self.timing.restart_wait_s;
+        out
+    }
+
     /// 使用者按「關掉」：請它自己收尾，之後不重開。
     pub fn request_stop(&mut self, host: &mut dyn Host, now: i64) -> Vec<Event> {
         self.want = false;
@@ -357,10 +369,12 @@ pub(crate) mod tests {
         pub interrupted: Vec<u32>,
         pub interrupt_error: Option<String>,
         pub killed: Vec<u32>,
+        pub launch_files: Vec<Option<PathBuf>>,
     }
 
     impl Host for FakeHost {
-        fn spawn(&mut self) -> Result<u32, String> {
+        fn spawn(&mut self, launch_file: Option<&Path>) -> Result<u32, String> {
+            self.launch_files.push(launch_file.map(Path::to_path_buf));
             if let Some(error) = &self.spawn_error {
                 return Err(error.clone());
             }
@@ -405,6 +419,7 @@ pub(crate) mod tests {
         Seen {
             ready: Ok(()),
             activity_fresh: false,
+            launch_file: None,
         }
     }
 
@@ -459,6 +474,7 @@ pub(crate) mod tests {
         let fresh = Seen {
             ready: Ok(()),
             activity_fresh: true,
+            launch_file: None,
         };
         assert_eq!(
             sup.tick(&mut host, &fresh, 1000),
@@ -485,6 +501,7 @@ pub(crate) mod tests {
         let fresh = Seen {
             ready: Ok(()),
             activity_fresh: true,
+            launch_file: None,
         };
         sup.tick(&mut host, &fresh, 1000);
         let events = sup.tick(&mut host, &ok(), 1040);
@@ -578,6 +595,7 @@ pub(crate) mod tests {
         let missing = Seen {
             ready: Err("找不到交易程式".into()),
             activity_fresh: false,
+            launch_file: None,
         };
         assert_eq!(
             sup.tick(&mut host, &missing, 1000),
@@ -620,6 +638,7 @@ pub(crate) mod tests {
         let fresh = Seen {
             ready: Ok(()),
             activity_fresh: true,
+            launch_file: None,
         };
         sup.tick(&mut host, &fresh, 1010);
         assert_eq!(
@@ -708,6 +727,7 @@ pub(crate) mod tests {
         let fresh = Seen {
             ready: Ok(()),
             activity_fresh: true,
+            launch_file: None,
         };
         sup.tick(&mut host, &fresh, 1000);
         assert_eq!(sup.request_stop(&mut host, 1001), vec![Event::CannotStop]);
@@ -729,6 +749,46 @@ pub(crate) mod tests {
             vec![Event::StopAsked { pid: 23560 }]
         );
         assert_eq!(host.interrupted, vec![23560]);
+    }
+
+    #[test]
+    fn test_ac15_restart_asks_it_to_finish_then_starts_with_the_new_launch_file() {
+        let (mut sup, mut host) = started();
+        assert_eq!(
+            sup.request_restart(&mut host, 1100),
+            vec![Event::StopAsked { pid: 100 }]
+        );
+        assert_eq!(host.interrupted, vec![100]);
+        let mini = Seen {
+            ready: Ok(()),
+            activity_fresh: true, // 舊的那支剛留下的心跳檔，不能拿它當「別人在跑」
+            launch_file: Some(PathBuf::from("launch.mini.toml")),
+        };
+        assert!(sup.tick(&mut host, &mini, 1101).is_empty());
+        host.exited.push((100, Some(0)));
+        assert_eq!(
+            sup.tick(&mut host, &mini, 1103),
+            vec![Event::Stopped { forced: false }]
+        );
+        assert_eq!(
+            sup.tick(&mut host, &mini, 1104),
+            vec![Event::Started { pid: 200 }]
+        );
+        assert_eq!(
+            host.launch_files,
+            vec![None, Some(PathBuf::from("launch.mini.toml"))]
+        );
+        assert!(sup.wanted());
+    }
+
+    #[test]
+    fn test_ac15_restart_when_nothing_is_running_just_starts() {
+        let (mut sup, mut host) = (Supervisor::new(TIMING, false), FakeHost::default());
+        assert!(sup.request_restart(&mut host, 1000).is_empty());
+        assert_eq!(
+            sup.tick(&mut host, &ok(), 1001),
+            vec![Event::Started { pid: 100 }]
+        );
     }
 
     #[test]

@@ -42,3 +42,13 @@ autostart_default = true
 
 # 「打開交易網站」開哪裡（下單、開始／停止自動交易、緊急停止都在那裡）
 website_url = "https://twquant-autotrade.pages.dev"
+
+# 交易商品（AC15）：畫面上選微台或小台，選的結果記在 %APPDATA%\twquant-desktop\product.toml
+product_default = "微台"                    # 還沒選過的時候用哪一個
+# 選小台時：照交易設定檔（微台那一份）產生一份小台版，只換下面這幾項，其他原樣照抄
+micro_symbol = "TMF"                        # 交易設定檔原本的商品；不是這個就不換（不知道怎麼換才對）
+mini_symbol = "MXF"                         # 小台的富邦代號（行情錄製程式錄的那一個）
+mini_point_value = 50.0                     # 小型臺指一點 50 元
+mini_commission_twd = 30.0                  # 每口單邊手續費：先跟研究的小台模擬單一樣用 30 元；待使用者填實際費率
+mini_launch_file = "launch.mini.toml"       # 產生的啟動設定檔，放在 launch.toml 旁邊
+mini_config_file = "mini_from_desktop.toml" # 產生的交易設定檔，放在原本的交易設定檔旁邊

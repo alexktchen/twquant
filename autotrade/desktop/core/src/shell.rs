@@ -10,6 +10,7 @@ use crate::clock::taipei;
 use crate::logtail::{parse, Book, Kind, Line, Tail};
 use crate::names::{AGENT_LOG, HEARTBEAT_NAME, TICKS_NAME};
 use crate::preflight::{checks, market, open_hm, Facts};
+use crate::product::{prepare_mini, Product};
 use crate::settings::Settings;
 use crate::supervise::{Event, Host, Phase, Seen, Supervisor, Timing};
 use crate::view::{
@@ -53,17 +54,30 @@ pub struct Shell {
     good_day: Option<(String, DayState)>,
     bad_reads: u32,
     tail_error: Option<String>,
+    product: Product,
+    /// 記住的交易商品讀不懂（這時候不開交易程式，等使用者重選）
+    choice_error: Option<String>,
+    /// 要交易程式照哪一份啟動設定檔開；準備不出來是原因
+    launch_for_agent: Result<Option<PathBuf>, String>,
 }
 
 impl Shell {
-    /// `settings_error`＝使用者的設定檔讀不懂（這時候 `settings` 是預設值）；`console_log`＝交易程式印的東西存在哪。
+    /// `settings_error`＝使用者的設定檔讀不懂（這時候 `settings` 是預設值）；`console_log`＝交易程式印的東西存在哪；
+    /// `choice`＝記住的交易商品（讀不懂的話是原因）。
     pub fn new(
         settings: Settings,
         settings_error: Option<String>,
         local_app_data: Option<PathBuf>,
         console_log: PathBuf,
         version: &str,
+        choice: Result<Product, String>,
     ) -> Shell {
+        // 預設值在讀設定時檢查過了，這裡一定認得
+        let default = Product::from_label(&settings.product_default).unwrap_or(Product::Micro);
+        let (product, choice_error) = match choice {
+            Ok(product) => (product, None),
+            Err(error) => (default, Some(error)),
+        };
         let timing = Timing {
             restart_wait_s: settings.restart_wait_s,
             restart_wait_max_s: settings.restart_wait_max_s,
@@ -84,6 +98,9 @@ impl Shell {
             good_day: None,
             bad_reads: 0,
             tail_error: None,
+            product,
+            choice_error,
+            launch_for_agent: Ok(None),
             settings,
             settings_error,
             local_app_data,
@@ -103,6 +120,52 @@ impl Shell {
 
     pub fn phase(&self) -> &Phase {
         self.supervisor.phase()
+    }
+
+    /// 現在選的交易商品。
+    pub fn product(&self) -> Product {
+        self.product
+    }
+
+    /// 使用者在畫面上換了交易商品（外面已經記到檔案裡了）。交易程式在跑的話請它收尾、照新的重開；
+    /// 沒在跑就只是記著，下次開才用。
+    pub fn set_product(&mut self, product: Product, host: &mut dyn Host, now: i64) {
+        let changed = product != self.product || self.choice_error.is_some();
+        self.product = product;
+        self.choice_error = None;
+        if !changed {
+            return;
+        }
+        self.next_check_at = i64::MIN; // 下一輪先把要用的設定檔準備好
+        self.note(
+            Kind::Normal,
+            &format!("交易商品改成{}。", product.label()),
+            now,
+        );
+        if self.supervisor.running() {
+            self.note(Kind::Normal, "交易程式重開一次，照新的商品跑。", now);
+            let events = self.supervisor.request_restart(host, now);
+            let _ = self.record(&events, now);
+        }
+    }
+
+    /// 照現在選的商品，交易程式要用哪一份啟動設定檔。選小台時順便把小台版的兩個檔寫好。
+    fn prepare_launch(&self) -> Result<Option<PathBuf>, String> {
+        if let Some(error) = &self.choice_error {
+            return Err(format!("{error}。請在「設定與捷徑」重新選一次交易商品。"));
+        }
+        match self.product {
+            Product::Micro => Ok(None),
+            Product::Mini => match &self.located.launch {
+                // 啟動設定檔本身讀不到：上面那一項已經會講，這裡不重複
+                Err(_) => Ok(None),
+                Ok(launch) => {
+                    prepare_mini(&self.located.launch_file, &launch.config, &self.settings)
+                        .map(Some)
+                        .map_err(|e| format!("準備不出小台的設定，先不開：{e}"))
+                }
+            },
+        }
     }
 
     /// 開機自動啟動現在有沒有開（外面問 Windows 之後告訴這裡）。
@@ -192,6 +255,7 @@ impl Shell {
 
         if now >= self.next_check_at {
             self.located = locate(&self.settings, self.local_app_data.as_deref());
+            self.launch_for_agent = self.prepare_launch();
             self.db_open = Some(probe.port_open(
                 &self.settings.db_host,
                 self.settings.db_port,
@@ -234,8 +298,15 @@ impl Shell {
             .as_ref()
             .and_then(|dir| activity_age_s(dir, &[today.as_str(), yesterday.as_str()], now));
         let seen = Seen {
-            ready: self.located.ready(),
+            ready: self
+                .located
+                .ready()
+                .and_then(|()| match &self.launch_for_agent {
+                    Ok(_) => Ok(()),
+                    Err(error) => Err(error.clone()),
+                }),
             activity_fresh: activity.is_some_and(|age| age <= self.settings.activity_fresh_s),
+            launch_file: self.launch_for_agent.clone().ok().flatten(),
         };
         let events = self.supervisor.tick(host, &seen, now);
         toasts.extend(self.record(&events, now));
@@ -316,6 +387,8 @@ impl Shell {
                 .map(|dir| dir.display().to_string())
                 .unwrap_or_default(),
             website_url: self.settings.website_url.clone(),
+            product: self.product,
+            product_label: self.product.label().to_string(),
             version: self.version.clone(),
             today,
         };
@@ -382,7 +455,7 @@ mod tests {
             fs::write(install.join("twquant-agent.exe"), b"").unwrap();
             fs::write(
                 install.join("configs").join("tmf_sim.toml"),
-                "mode = \"sim\"\n[session]\nstart = \"08:45:00\"\nend = \"13:45:00\"\n",
+                "mode = \"sim\"\n[contract]\nsymbol = \"TMF\"\npoint_value = 10.0\ncommission_twd = 15.0\n[session]\nstart = \"08:45:00\"\nend = \"13:45:00\"\n",
             )
             .unwrap();
             fs::write(
@@ -404,12 +477,17 @@ mod tests {
         }
 
         fn shell(&self) -> Shell {
+            self.shell_with(Ok(Product::Micro))
+        }
+
+        fn shell_with(&self, choice: Result<Product, String>) -> Shell {
             Shell::new(
                 Settings::load(None).unwrap(),
                 None,
                 Some(self.base.clone()),
                 self.base.join("agent-console.log"),
                 "test",
+                choice,
             )
         }
 
@@ -462,6 +540,126 @@ mod tests {
         assert_eq!(last.source, OWN_SOURCE);
         assert!(last.text.contains("把交易程式開起來了"), "{}", last.text);
         assert!(out.toasts.is_empty(), "{:?}", out.toasts);
+    }
+
+    #[test]
+    fn test_ac15_micro_starts_exactly_as_before_without_a_launch_file() {
+        let world = World::new();
+        let (mut shell, mut host, mut net) = (world.shell(), FakeHost::default(), probe(true));
+        let out = shell.step(&mut host, &mut net, world.now);
+        assert_eq!(host.launch_files, vec![None]);
+        assert_eq!(out.snapshot.product_label, "微台");
+        assert!(!world.install.join("launch.mini.toml").exists());
+    }
+
+    #[test]
+    fn test_ac15_mini_starts_with_the_generated_launch_file() {
+        let world = World::new();
+        let mut shell = world.shell_with(Ok(Product::Mini));
+        let (mut host, mut net) = (FakeHost::default(), probe(true));
+        let out = shell.step(&mut host, &mut net, world.now);
+        let launch = world.install.join("launch.mini.toml");
+        assert_eq!(host.launch_files, vec![Some(launch.clone())]);
+        assert_eq!(out.snapshot.product_label, "小台");
+        let text = fs::read_to_string(&launch).unwrap();
+        let config = world.install.join("configs").join("mini_from_desktop.toml");
+        assert!(text.contains("mini_from_desktop.toml"), "{text}");
+        let made: toml::Table = fs::read_to_string(&config).unwrap().parse().unwrap();
+        assert_eq!(made["contract"]["symbol"].as_str(), Some("MXF"));
+        // 紀錄資料夾照舊：讀得到同一個地方
+        assert_eq!(out.snapshot.data_dir, world.data.display().to_string());
+    }
+
+    #[test]
+    fn test_ac15_switching_while_running_restarts_it_with_the_new_product() {
+        let world = World::new();
+        let (mut shell, mut host, mut net) = (world.shell(), FakeHost::default(), probe(true));
+        shell.step(&mut host, &mut net, world.now);
+        shell.set_product(Product::Mini, &mut host, world.now + 1);
+        assert_eq!(host.interrupted, vec![100]);
+        host.exited.push((100, Some(0)));
+        shell.step(&mut host, &mut net, world.now + 2); // 收尾完了
+        let out = shell.step(&mut host, &mut net, world.now + 3);
+        assert_eq!(host.spawned, vec![100, 200]);
+        assert_eq!(
+            host.launch_files,
+            vec![None, Some(world.install.join("launch.mini.toml"))]
+        );
+        let said: Vec<&str> = out.snapshot.log.iter().map(|l| l.text.as_str()).collect();
+        assert!(
+            said.iter().any(|t| t.contains("交易商品改成小台")),
+            "{said:?}"
+        );
+        // 再換回微台：一樣重開，這次不帶產生的檔
+        shell.set_product(Product::Micro, &mut host, world.now + 4);
+        host.exited.push((200, Some(0)));
+        shell.step(&mut host, &mut net, world.now + 5);
+        shell.step(&mut host, &mut net, world.now + 6);
+        assert_eq!(host.launch_files.last(), Some(&None));
+        // 選一樣的：什麼都不做
+        let before = host.interrupted.len();
+        shell.set_product(Product::Micro, &mut host, world.now + 7);
+        assert_eq!(host.interrupted.len(), before);
+    }
+
+    #[test]
+    fn test_ac15_switching_while_stopped_does_not_start_it() {
+        let world = World::new();
+        let (mut shell, mut host, mut net) = (world.shell(), FakeHost::default(), probe(true));
+        shell.step(&mut host, &mut net, world.now);
+        shell.stop(&mut host, world.now + 1);
+        host.exited.push((100, Some(0)));
+        shell.step(&mut host, &mut net, world.now + 2);
+        shell.set_product(Product::Mini, &mut host, world.now + 3);
+        shell.step(&mut host, &mut net, world.now + 4);
+        assert_eq!(host.spawned, vec![100]);
+        shell.start();
+        shell.step(&mut host, &mut net, world.now + 60);
+        assert_eq!(
+            host.launch_files.last(),
+            Some(&Some(world.install.join("launch.mini.toml")))
+        );
+    }
+
+    #[test]
+    fn test_ac15_a_choice_that_cannot_be_read_blocks_until_chosen_again() {
+        let world = World::new();
+        let mut shell = world.shell_with(Err("記住的交易商品格式不對".to_string()));
+        let (mut host, mut net) = (FakeHost::default(), probe(true));
+        let out = shell.step(&mut host, &mut net, world.now);
+        assert!(host.spawned.is_empty());
+        assert_eq!(out.snapshot.agent.state, "blocked");
+        assert!(
+            out.snapshot
+                .agent
+                .lamp
+                .detail
+                .contains("重新選一次交易商品"),
+            "{}",
+            out.snapshot.agent.lamp.detail
+        );
+        shell.set_product(Product::Micro, &mut host, world.now + 1);
+        shell.step(&mut host, &mut net, world.now + 2);
+        assert_eq!(host.spawned, vec![100]);
+    }
+
+    #[test]
+    fn test_ac15_mini_that_cannot_be_prepared_blocks_with_the_reason() {
+        let world = World::new();
+        fs::write(
+            world.install.join("configs").join("tmf_sim.toml"),
+            "mode = \"sim\"\n[contract]\nsymbol = \"TXF\"\n[session]\nstart = \"08:45:00\"\nend = \"13:45:00\"\n",
+        )
+        .unwrap();
+        let mut shell = world.shell_with(Ok(Product::Mini));
+        let (mut host, mut net) = (FakeHost::default(), probe(true));
+        let out = shell.step(&mut host, &mut net, world.now);
+        assert!(host.spawned.is_empty());
+        assert!(
+            out.snapshot.agent.lamp.detail.contains("TXF"),
+            "{}",
+            out.snapshot.agent.lamp.detail
+        );
     }
 
     #[test]
@@ -721,6 +919,7 @@ mod tests {
             Some(world.base.clone()),
             world.base.join("agent-console.log"),
             "test",
+            Ok(Product::Micro),
         );
         let (mut host, mut net) = (FakeHost::default(), probe(true));
         let out = shell.step(&mut host, &mut net, world.now);

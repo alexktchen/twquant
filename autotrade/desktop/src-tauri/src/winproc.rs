@@ -6,12 +6,12 @@
 use std::fs::{self, File, OpenOptions};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use shell_core::detect::{agent_roots, still_agent, ProcInfo};
-use shell_core::names::LAUNCH_COMMAND;
+use shell_core::names::{LAUNCH_COMMAND, LAUNCH_FILE_FLAG};
 use shell_core::shell::Probe;
 use shell_core::supervise::{Alive, Host};
 use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
@@ -139,7 +139,7 @@ impl WinHost {
 }
 
 impl Host for WinHost {
-    fn spawn(&mut self) -> Result<u32, String> {
+    fn spawn(&mut self, launch_file: Option<&Path>) -> Result<u32, String> {
         let out = self.open_console_log()?;
         let err = out
             .try_clone()
@@ -154,8 +154,12 @@ impl Host for WinHost {
         unsafe {
             SetConsoleCtrlHandler(None, 0);
         }
-        let child = Command::new(&self.exe)
-            .arg(LAUNCH_COMMAND)
+        let mut command = Command::new(&self.exe);
+        command.arg(LAUNCH_COMMAND);
+        if let Some(file) = launch_file {
+            command.arg(LAUNCH_FILE_FLAG).arg(file);
+        }
+        let child = command
             .current_dir(folder)
             .stdin(Stdio::null())
             .stdout(Stdio::from(out))
