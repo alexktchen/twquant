@@ -1,0 +1,44 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "twquant 交易程式",
+  "mainBinaryName": "twquant-desktop",
+  "version": "0.1.0",
+  "identifier": "dev.twquant.desktop",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "twquant 交易程式",
+        "width": 1040,
+        "height": 780,
+        "minWidth": 420,
+        "minHeight": 560,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "shortDescription": "twquant 交易程式",
+    "longDescription": "顧著 twquant 的交易 agent：狀態、紀錄、開機前檢查、通知、開機自動啟動。這個程式不下單。",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["TradChinese"],
+        "displayLanguageSelector": false
+      }
+    }
+  }
+}
