@@ -1,5 +1,6 @@
 // 畫面：把背景每秒送來的那一包東西畫出來。
-// 這裡能叫的指令只有六個，全部只跟「交易程式這支程序」與這個視窗有關；沒有任何下單、開始自動交易的呼叫
+// 這裡能叫的指令只有七個，全部只跟「交易程式這支程序」與這個視窗有關；唯一碰到交易設定的是選微台或小台。
+// 沒有任何下單、開始自動交易的呼叫
 //（core/tests/guard.rs 會擋）。
 
 (function () {
@@ -25,6 +26,8 @@
   let onlyImportant = false;
   let lastLogKey = "";
   let problemTimer = 0;
+  let running = false;
+  let productNow = "";
 
   function setTone(el, tone) {
     el.classList.remove(...TONES);
@@ -171,6 +174,14 @@
     setLamp("agent", snap.agent.lamp);
     $("btn-start").disabled = !snap.agent.can_start;
     $("btn-stop").disabled = !snap.agent.can_stop;
+    running = snap.agent.can_stop;
+    productNow = snap.product_label;
+    $("product-now").textContent = snap.product_label;
+    document.querySelectorAll("[data-product]").forEach((button) => {
+      const on = button.dataset.product === snap.product_label;
+      button.setAttribute("aria-checked", on ? "true" : "false");
+      button.classList.toggle("on", on);
+    });
     $("console").classList.toggle("hidden", snap.console_tail.length === 0);
     $("console-lines").textContent = snap.console_tail.join("\n");
 
@@ -253,6 +264,29 @@
     }
   }
   $("btn-quit").addEventListener("click", askQuit);
+
+  // 換交易商品：交易程式在跑的話會重開一次，先問
+  document.querySelectorAll("[data-product]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const want = button.dataset.product;
+      if (want === productNow) return;
+      if (running) {
+        const sure = await ask(
+          "要換成" + want + "嗎？",
+          "交易程式會先收尾、再照" + want + "重開（大約十幾秒）。今天的模擬會從開盤照" + want +
+            "重新算一遍。手上如果有部位，請先到網站處理。",
+          "換成" + want,
+        );
+        if (!sure) return;
+      }
+      try {
+        await invoke("set_product", { product: want });
+        await refresh();
+      } catch (error) {
+        showProblem(String(error));
+      }
+    });
+  });
 
   $("autostart").addEventListener("change", async (event) => {
     const want = event.target.checked;
