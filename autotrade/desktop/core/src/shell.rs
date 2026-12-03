@@ -136,7 +136,11 @@ impl Shell {
             return;
         }
         self.next_check_at = i64::MIN; // 下一輪先把要用的設定檔準備好
-        self.note(Kind::Normal, &format!("交易商品改成{}。", product.label()), now);
+        self.note(
+            Kind::Normal,
+            &format!("交易商品改成{}。", product.label()),
+            now,
+        );
         if self.supervisor.running() {
             self.note(Kind::Normal, "交易程式重開一次，照新的商品跑。", now);
             let events = self.supervisor.request_restart(host, now);
@@ -154,9 +158,11 @@ impl Shell {
             Product::Mini => match &self.located.launch {
                 // 啟動設定檔本身讀不到：上面那一項已經會講，這裡不重複
                 Err(_) => Ok(None),
-                Ok(launch) => prepare_mini(&self.located.launch_file, &launch.config, &self.settings)
-                    .map(Some)
-                    .map_err(|e| format!("準備不出小台的設定，先不開：{e}")),
+                Ok(launch) => {
+                    prepare_mini(&self.located.launch_file, &launch.config, &self.settings)
+                        .map(Some)
+                        .map_err(|e| format!("準備不出小台的設定，先不開：{e}"))
+                }
             },
         }
     }
@@ -291,10 +297,13 @@ impl Shell {
             .as_ref()
             .and_then(|dir| activity_age_s(dir, &[today.as_str(), yesterday.as_str()], now));
         let seen = Seen {
-            ready: self.located.ready().and_then(|()| match &self.launch_for_agent {
-                Ok(_) => Ok(()),
-                Err(error) => Err(error.clone()),
-            }),
+            ready: self
+                .located
+                .ready()
+                .and_then(|()| match &self.launch_for_agent {
+                    Ok(_) => Ok(()),
+                    Err(error) => Err(error.clone()),
+                }),
             activity_fresh: activity.is_some_and(|age| age <= self.settings.activity_fresh_s),
             launch_file: self.launch_for_agent.clone().ok().flatten(),
         };
@@ -573,7 +582,10 @@ mod tests {
             vec![None, Some(world.install.join("launch.mini.toml"))]
         );
         let said: Vec<&str> = out.snapshot.log.iter().map(|l| l.text.as_str()).collect();
-        assert!(said.iter().any(|t| t.contains("交易商品改成小台")), "{said:?}");
+        assert!(
+            said.iter().any(|t| t.contains("交易商品改成小台")),
+            "{said:?}"
+        );
         // 再換回微台：一樣重開，這次不帶產生的檔
         shell.set_product(Product::Micro, &mut host, world.now + 4);
         host.exited.push((200, Some(0)));
@@ -613,7 +625,15 @@ mod tests {
         let out = shell.step(&mut host, &mut net, world.now);
         assert!(host.spawned.is_empty());
         assert_eq!(out.snapshot.agent.state, "blocked");
-        assert!(out.snapshot.agent.lamp.detail.contains("重新選一次交易商品"), "{}", out.snapshot.agent.lamp.detail);
+        assert!(
+            out.snapshot
+                .agent
+                .lamp
+                .detail
+                .contains("重新選一次交易商品"),
+            "{}",
+            out.snapshot.agent.lamp.detail
+        );
         shell.set_product(Product::Micro, &mut host, world.now + 1);
         shell.step(&mut host, &mut net, world.now + 2);
         assert_eq!(host.spawned, vec![100]);
@@ -631,7 +651,11 @@ mod tests {
         let (mut host, mut net) = (FakeHost::default(), probe(true));
         let out = shell.step(&mut host, &mut net, world.now);
         assert!(host.spawned.is_empty());
-        assert!(out.snapshot.agent.lamp.detail.contains("TXF"), "{}", out.snapshot.agent.lamp.detail);
+        assert!(
+            out.snapshot.agent.lamp.detail.contains("TXF"),
+            "{}",
+            out.snapshot.agent.lamp.detail
+        );
     }
 
     #[test]
@@ -891,6 +915,7 @@ mod tests {
             Some(world.base.clone()),
             world.base.join("agent-console.log"),
             "test",
+            Ok(Product::Micro),
         );
         let (mut host, mut net) = (FakeHost::default(), probe(true));
         let out = shell.step(&mut host, &mut net, world.now);
