@@ -1,6 +1,7 @@
 //! 視窗、系統匣、Windows 通知、開機自動啟動，以及每秒一輪的背景迴圈。
 //!
-//! 這裡沒有任何交易按鈕：畫面能叫的指令就下面六個，全部只跟「交易程式這支程序」與這個視窗有關。
+//! 這裡沒有任何交易按鈕：畫面能叫的指令就下面七個，全部只跟「交易程式這支程序」與這個視窗有關；
+//! 唯一碰到交易設定的是選微台或小台（AC15，D-234）。
 //! 開始／停止自動交易、緊急停止、平倉都在網站上（SPEC A-025「不能做的事」）。
 
 use std::path::PathBuf;
@@ -12,6 +13,7 @@ use shell_core::alerts::Toast;
 use shell_core::clock::unix_now;
 use shell_core::icon::{dot_rgba, tone_rgb};
 use shell_core::logtail::Kind;
+use shell_core::product::{choice_text, read_choice, Product};
 use shell_core::settings::Settings;
 use shell_core::shell::Shell;
 use shell_core::status::Tone;
@@ -32,6 +34,8 @@ const OWN_FOLDER: &str = "twquant-desktop";
 const SETTINGS_FILE: &str = "settings.toml";
 const CONSOLE_LOG: &str = "agent-console.log";
 const FIRST_RUN_MARK: &str = "first-run-done";
+/// 記住使用者選的交易商品（微台／小台）
+const PRODUCT_FILE: &str = "product.toml";
 const MAIN_WINDOW: &str = "main";
 const TRAY_ID: &str = "main";
 const TRAY_ICON_SIZE: u32 = 32;
@@ -166,6 +170,21 @@ fn stop_agent(state: State<'_, Shared>) {
     inner.shell.stop(&mut inner.host, unix_now());
 }
 
+/// 換交易商品（微台／小台）：先記到檔案，再告訴主流程（交易程式在跑就請它收尾、照新的重開）。
+#[tauri::command]
+fn set_product(state: State<'_, Shared>, product: String) -> Result<String, String> {
+    let product = Product::from_label(&product)?;
+    let folder = own_folder().ok_or("不知道要記在哪：這台電腦沒有 APPDATA 這個環境變數")?;
+    let file = folder.join(PRODUCT_FILE);
+    std::fs::create_dir_all(&folder)
+        .and_then(|()| std::fs::write(&file, choice_text(product)))
+        .map_err(|e| format!("記不住選擇（寫不了 {}）：{e}", file.display()))?;
+    let mut guard = lock(&state);
+    let inner = &mut *guard;
+    inner.shell.set_product(product, &mut inner.host, unix_now());
+    Ok(product.label().to_string())
+}
+
 #[tauri::command]
 fn set_autostart(app: AppHandle, on: bool) -> Result<bool, String> {
     let manager = app.autolaunch();
@@ -295,12 +314,21 @@ fn setup(app: &AppHandle, autostarted: bool) -> tauri::Result<()> {
     let autostart_default = settings.autostart_default;
     let exe_name = settings.agent_exe.clone();
     let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let default_product = Product::from_label(&settings.product_default).unwrap_or(Product::Micro);
+    let choice_file = folder.as_ref().map(|dir| dir.join(PRODUCT_FILE));
+    let choice = match choice_file.as_ref().filter(|file| file.exists()) {
+        None => Ok(default_product), // 還沒選過
+        Some(file) => std::fs::read_to_string(file)
+            .map_err(|e| format!("讀不到記住的交易商品 {}（{e}）", file.display()))
+            .and_then(|text| read_choice(Some(&text), default_product)),
+    };
     let mut shell = Shell::new(
         settings,
         settings_error,
         local_app_data,
         console_log.clone(),
         &app.package_info().version.to_string(),
+        choice,
     );
     if let Some(problem) = first_run(app, folder.as_ref(), autostart_default) {
         shell.note(Kind::Warn, &problem, unix_now());
@@ -361,6 +389,7 @@ pub fn run(autostarted: bool) {
             get_snapshot,
             start_agent,
             stop_agent,
+            set_product,
             set_autostart,
             open_place,
             quit_app
