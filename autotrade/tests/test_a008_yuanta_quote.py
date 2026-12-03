@@ -121,12 +121,12 @@ def test_ac3_session_follows_the_clock_and_the_night_crosses_midnight() -> None:
 
     day = at(9, 0)
     assert day is not None and (day.name, day.port, day.req_type) == ("日盤", "443", 1)
-    assert day.ends == datetime(2026, 12, 4, 13, 50, tzinfo=TAIPEI)
+    assert day.ends == datetime(2026, 12, 4, 13, 45, 30, tzinfo=TAIPEI)
     evening = at(20, 0)
     assert evening is not None and (evening.port, evening.req_type) == ("442", 2)
-    assert evening.ends == datetime(2026, 12, 5, 5, 5, tzinfo=TAIPEI)
+    assert evening.ends == datetime(2026, 12, 5, 5, 0, 30, tzinfo=TAIPEI)
     late = at(1, 0)
-    assert late is not None and late.ends == datetime(2026, 12, 4, 5, 5, tzinfo=TAIPEI)
+    assert late is not None and late.ends == datetime(2026, 12, 4, 5, 0, 30, tzinfo=TAIPEI)
     assert at(7, 0) is None and at(14, 0) is None
 
 
@@ -263,7 +263,7 @@ def test_ac5_the_shipped_settings_and_bad_values() -> None:
     raw = tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     c = cfg()
     assert (c.host, c.day_port, c.night_port) == ("apiquote.yuantafutures.com.tw", "443", "442")
-    assert c.day_start == time(8, 30)
+    assert c.day_start == time(8, 44)
 
     def with_quote(**changes: object) -> dict[str, Any]:
         return {**raw, "yuanta_quote": {**raw["yuanta_quote"], **changes}}
@@ -295,10 +295,10 @@ def test_ac6_between_sessions_it_waits_for_the_next_one() -> None:
 
     c = cfg()
     assert next_session_start(datetime(2026, 12, 4, 7, 0, tzinfo=TAIPEI), c) == datetime(
-        2026, 12, 4, 8, 30, tzinfo=TAIPEI
+        2026, 12, 4, 8, 44, tzinfo=TAIPEI
     )
     assert next_session_start(datetime(2026, 12, 4, 14, 0, tzinfo=TAIPEI), c) == datetime(
-        2026, 12, 4, 14, 50, tzinfo=TAIPEI
+        2026, 12, 4, 14, 59, tzinfo=TAIPEI
     )
 
 
