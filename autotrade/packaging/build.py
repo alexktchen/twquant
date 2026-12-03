@@ -59,7 +59,15 @@ def main() -> int:
     )
     parser.add_argument("--launch", type=Path, help="放進安裝程式的 launch.toml（沒給就放範例檔）")
     args = parser.parse_args()
-    hidden = ["psycopg", "psycopg_binary", "tomllib", "zoneinfo"]
+    hidden = [
+        "psycopg",
+        "psycopg_binary",
+        "tomllib",
+        "zoneinfo",
+        "comtypes",
+        "comtypes.client",
+        "tzdata",
+    ]
     if args.ms_repo is not None:
         if not args.ms_repo.is_dir():
             raise SystemExit(f"資料夾不存在：{args.ms_repo}")
