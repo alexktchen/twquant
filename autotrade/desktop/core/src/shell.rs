@@ -282,7 +282,7 @@ impl Shell {
             _ => Vec::new(),
         };
         let (day_view, day_note) = match &day {
-            DayState::Loaded(view) => (Some(view.clone()), String::new()),
+            DayState::Loaded(view) => (Some(view.as_ref().clone()), String::new()),
             DayState::Missing if data_dir.is_none() => {
                 (None, "讀不到啟動設定檔，不知道紀錄放在哪。".to_string())
             }

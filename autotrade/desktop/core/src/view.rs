@@ -123,7 +123,7 @@ pub fn activity_age_s(data_dir: &Path, days: &[&str], now: i64) -> Option<i64> {
 pub enum DayState {
     /// 還沒有狀態檔（開盤前、休市日）
     Missing,
-    Loaded(DayView),
+    Loaded(Box<DayView>),
     /// 有檔但讀不懂
     Broken(String),
 }
@@ -132,7 +132,7 @@ pub enum DayState {
 pub fn read_day(day_dir: &Path) -> DayState {
     match fs::read_to_string(day_dir.join(STATUS_NAME)) {
         Ok(text) => match day_view(&text) {
-            Ok(view) => DayState::Loaded(view),
+            Ok(view) => DayState::Loaded(Box::new(view)),
             Err(error) => DayState::Broken(error),
         },
         Err(e) if e.kind() == io::ErrorKind::NotFound => DayState::Missing,
@@ -328,7 +328,7 @@ mod tests {
 
     #[test]
     fn test_ac9_agent_not_running_is_yellow_whatever_the_status_file_says() {
-        let day = DayState::Loaded(day_view(REAL).unwrap());
+        let day = DayState::Loaded(Box::new(day_view(REAL).unwrap()));
         for phase in [
             Phase::Off,
             Phase::Blocked {
@@ -353,7 +353,7 @@ mod tests {
 
     #[test]
     fn test_ac9_stale_heartbeat_is_yellow() {
-        let day = DayState::Loaded(day_view(REAL).unwrap());
+        let day = DayState::Loaded(Box::new(day_view(REAL).unwrap()));
         let lamp = overall(&running(), &heartbeat_lamp(true, Some(61), 60), &day);
         assert_eq!(
             (lamp.tone, lamp.label.as_str()),
@@ -390,7 +390,7 @@ mod tests {
             (REAL.to_string(), Tone::Off),
         ];
         for (text, tone) in cases {
-            let day = DayState::Loaded(day_view(&text).unwrap());
+            let day = DayState::Loaded(Box::new(day_view(&text).unwrap()));
             assert_eq!(overall(&running(), &fine_heartbeat(), &day).tone, tone);
         }
         let broken = overall(
