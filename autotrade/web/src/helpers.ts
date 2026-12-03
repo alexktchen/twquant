@@ -22,5 +22,8 @@ export function yuan(v: number): string {
   return `${r > 0 ? '+' : '-'}${Math.abs(r).toLocaleString('en-US')}`
 }
 
+/** 金額（餘額、保證金這類沒有方向的數字）：12,345 元，不帶正號；負的照樣帶負號。 */
+export const amount = (v: number): string => `${Math.round(v).toLocaleString('en-US')} 元`
+
 /** 漲跌色：台股漲紅跌綠。 */
 export const tone = (v: number | null): 'up' | 'down' | 'plain' => (v === null || v === 0 ? 'plain' : v > 0 ? 'up' : 'down')

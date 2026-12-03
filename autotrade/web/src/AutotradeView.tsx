@@ -45,7 +45,7 @@ import {
   accountLamp,
   type AccountSnap,
 } from './autotrade'
-import { PRODUCT_NAME, shouldPoll, tone, yuan } from './helpers'
+import { PRODUCT_NAME, amount, shouldPoll, tone, yuan } from './helpers'
 import { RemoteBar, type CommandSent } from './RemoteBar'
 import { Kpi, Section } from './Section'
 import './autotrade.css'
@@ -182,8 +182,8 @@ function Account({ a, elapsed }: { a: AccountSnap | null | undefined; elapsed: n
       )}
       {n !== null && (
         <div className="cq-tiles cq-at-tiles">
-          <Kpi label="權益數" value={yuan(n.equity)} sub={`本日餘額 ${yuan(n.balance)}`} />
-          <Kpi label="可用保證金" value={yuan(n.available)} tone={n.available <= 0 ? 'down' : 'plain'} sub={`可出金 ${yuan(n.withdrawable)}`} />
+          <Kpi label="權益數" value={amount(n.equity)} sub={`本日餘額 ${amount(n.balance)}`} />
+          <Kpi label="可用保證金" value={amount(n.available)} tone={n.available <= 0 ? 'down' : 'plain'} sub={`可出金 ${amount(n.withdrawable)}`} />
           <Kpi
             label="未平倉"
             value={a?.open_lots === null || a?.open_lots === undefined ? '—' : `${a.open_lots} 口`}
@@ -191,9 +191,9 @@ function Account({ a, elapsed }: { a: AccountSnap | null | undefined; elapsed: n
           />
           <Kpi
             label="保證金"
-            value={`${yuan(n.initial_margin)}`}
+            value={amount(n.initial_margin)}
             tone={n.margin_call > 0 ? 'down' : 'plain'}
-            sub={n.margin_call > 0 ? `要追繳 ${yuan(n.margin_call)}` : `維持 ${yuan(n.maintenance_margin)}・風險指標 ${n.risk_rate.toFixed(0)}%`}
+            sub={n.margin_call > 0 ? `要追繳 ${amount(n.margin_call)}` : `維持 ${amount(n.maintenance_margin)}・風險指標 ${n.risk_rate.toFixed(0)}%`}
           />
         </div>
       )}
