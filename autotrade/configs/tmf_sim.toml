@@ -57,7 +57,19 @@ offset = ""                      # 新平倉：""＝自動、"0"＝新倉、"1"�
 market_type = "P"                # 市價單用哪一種：M＝市價、P＝一定範圍市價
 market_cond = "I"                # 市價單的委託條件：I＝IOC、F＝FOK（元大規定市價不能用 ROD）
 limit_cond = "R"                 # 限價單的委託條件：R＝ROD、I＝IOC、F＝FOK
-dry_run = true                   # 只能是 true：真的送出的程式還沒寫，設 false 會拒絕啟動
+dry_run = true                   # 只能是 true：自動交易送出的那一段還沒寫，設 false 會拒絕啟動
+
+# 元大驗證指令（SPEC A-009 第二段、D-233）：`yuanta-verify` 在正式帳戶掛 1 口很遠的買進限價單、收回報、刪掉。
+# 只有那支指令會讀這一段，而且要本人在鍵盤上確認才送；自動交易不看這裡。數字是 AI 先填的。
+[yuanta_verify]
+host = "api.yuantafutures.com.tw"  # 元大下單的正式主機
+port = "443"
+far_pct = 0.05                   # 買進限價比最新成交價低 5%（要小於每日漲跌幅上限 10%，不然會被交易所退回）
+min_far_pct = 0.03               # 送出前再看一次行情：限價離最新成交價不到 3% 就不送
+fresh_s = 30.0                   # 富邦錄的最後一筆行情比這個舊就不送（所以只能在日盤、行情有在錄的時候跑）
+price_tick = 1.0                 # 委託價的最小跳動點
+logon_timeout_s = 30.0           # 登入最多等幾秒
+wait_s = 20.0                    # 之後每一步（回報、查詢）最多等幾秒
 
 # 獨立看門程式（SPEC A-020）：出事就要交易程式停手、平倉，並發「要處理」的通知。數字是 AI 先填的。
 [watchdog]

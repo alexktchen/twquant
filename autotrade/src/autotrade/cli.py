@@ -16,6 +16,8 @@ from autotrade.agent import WATCHDOG_DIR, AgentSetup, Supervisor, day_plan
 from autotrade.agent import run as run_supervisor
 from autotrade.bell import PgBell, open_bell
 from autotrade.broker.sim import SimBroker
+from autotrade.broker.yuanta import YuantaFormatError
+from autotrade.broker.yuanta_link import YuantaLinkError, open_link
 from autotrade.config import Config, ConfigError, load_config
 from autotrade.control import FileControl
 from autotrade.delivery import (
@@ -42,6 +44,7 @@ from autotrade.export import dumps, env_value, snapshot
 from autotrade.feed.follow import FollowFile, PacedTicks, TickSource
 from autotrade.feed.recorded import read_recorded_day
 from autotrade.feed.replay import read_taifex_day
+from autotrade.jobs import TICKS_NAME
 from autotrade.journal import Journal, read_journal
 from autotrade.model import TAIPEI
 from autotrade.notify import Channel, Level, Message, Notifier, Report, sample, where_of
@@ -52,6 +55,14 @@ from autotrade.strategy.momentum import MomentumStrategy, load_original
 from autotrade.tickrelay import RecordCheck, TickRelay, fubon_symbol, open_tick_db
 from autotrade.tickrelay import run as run_tick_relay
 from autotrade.watchdog import Alert, SimWatchBroker, Watchdog
+from autotrade.yuanta_verify import (
+    ENV_ID,
+    ENV_PASSWORD,
+    VerifyRefused,
+    last_trade,
+    run_verify,
+    summary,
+)
 
 STRATEGIES = ("none", "momentum")
 FEEDS = ("taifex", "recorded")
@@ -642,6 +653,69 @@ def run_ticks(
         print("行情中繼停止")
 
 
+def inside_repo(folder: Path) -> bool:
+    """這個資料夾是不是在某個 git 程式庫裡面。"""
+    return any((parent / ".git").exists() for parent in (folder, *folder.parents))
+
+
+def run_yuanta_verify(
+    config: Path | None,
+    env_file: Path | None,
+    agent_dir: Path | None,
+    account: str | None,
+    log: Path | None,
+    component_only: bool,
+    keyboard: Callable[[], bool] = lambda: sys.stdin.isatty(),
+    ask: Callable[[str], str] = input,
+) -> int:
+    """元大驗證（A-009 第二段、D-233）：在正式帳戶掛 1 口很遠的買進限價單、收回報、刪掉。
+
+    **會送出真的委託**，所以要有人坐在鍵盤前確認才跑；回 0＝沒送或乾淨收場，1＝要人去看，2＝不能跑。
+    """
+    if inside_repo(Path.cwd()):
+        print(
+            "請換到程式庫以外的資料夾再跑（元大的元件會在執行的資料夾寫記錄檔）。例：cd C:\\t\\yuanta"
+        )
+        return 2
+    if component_only:
+        open_link()
+        print("元件建立成功、事件接上了（沒有連線、沒有登入）。")
+        return 0
+    if config is None or agent_dir is None:
+        raise ConfigError("要給 --config 與 --agent-dir")
+    cfg = load_config(config)
+    if cfg.yuanta is None or cfg.yuanta_verify is None:
+        raise ConfigError("設定檔要有 [yuanta] 與 [yuanta_verify]")
+    if not keyboard():
+        print("這支指令會送出真的委託，要有人在鍵盤前確認；現在的輸入不是鍵盤，不跑。")
+        return 2
+    env = read_env((ENV_ID, ENV_PASSWORD), env_file)
+    missing = [name for name in (ENV_ID, ENV_PASSWORD) if name not in env]
+    if missing:
+        raise ConfigError(f"環境變數沒有設定：{'、'.join(missing)}（可以用 --env-file 指到 .env）")
+    say = print if log is None else agent_log(log)
+    ticks = agent_dir / f"{datetime.now(TAIPEI):%Y-%m-%d}" / TICKS_NAME
+    try:
+        opened = open_link()
+        verdict = run_verify(
+            opened.link,
+            cfg.yuanta,
+            cfg.yuanta_verify,
+            (env[ENV_ID], env[ENV_PASSWORD]),
+            lambda: last_trade(ticks),
+            ask,
+            say,
+            lambda: datetime.now(TAIPEI),
+            account,
+        )
+    except (VerifyRefused, YuantaLinkError, YuantaFormatError) as exc:
+        say(f"沒有送出任何委託：{exc}")
+        return 2
+    for line in summary(verdict):
+        say(line)
+    return 1 if verdict.may_rest or verdict.filled else 0
+
+
 def run_notify_test(
     config: Path,
     env_file: Path | None,
@@ -982,6 +1056,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     admin.add_argument("--port", type=int, default=8765)
     admin.add_argument("--no-open", action="store_true", help="不要自動打開瀏覽器")
+    yuanta = sub.add_parser(
+        "yuanta-verify",
+        help="元大驗證：在正式帳戶掛 1 口很遠的買進限價單、收回報、刪掉（會送出真的委託，請自己執行）",
+    )
+    yuanta.add_argument("--config", type=Path)
+    yuanta.add_argument("--env-file", type=Path, help="從這個 .env 讀元大的登入資訊")
+    yuanta.add_argument(
+        "--agent-dir", type=Path, help="agent 的資料夾（每天一個資料夾，裡面有富邦錄的行情檔）"
+    )
+    yuanta.add_argument("--account", help="期貨帳號不只一個時，要用的那個的末幾碼")
+    yuanta.add_argument("--log", type=Path, help="畫面上講的話也記到這個檔（絕對路徑）")
+    yuanta.add_argument(
+        "--component-only", action="store_true", help="只檢查元件能不能建立，不連線、不登入"
+    )
     verify = sub.add_parser("verify-journal", help="驗證事件日誌的雜湊鏈")
     verify.add_argument("journal", type=Path)
     test = sub.add_parser("notify-test", help="送一則測試通知到手機（要連網，請自己執行）")
@@ -1105,6 +1193,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             bus=args.bus,
         )
         return 0
+    if args.command == "yuanta-verify":
+        try:
+            return run_yuanta_verify(
+                args.config,
+                args.env_file,
+                args.agent_dir,
+                args.account,
+                args.log,
+                args.component_only,
+            )
+        except (ConfigError, YuantaLinkError) as exc:
+            print(f"不能跑：{exc}")
+            return 2
     if args.command == "verify-journal":
         records = read_journal(args.journal)
         print(f"日誌沒問題：{len(records)} 筆")

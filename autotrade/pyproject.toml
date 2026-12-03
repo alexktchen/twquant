@@ -38,6 +38,10 @@ mypy_path = "src"
 module = "reference.*"
 ignore_errors = true
 
+[[tool.mypy.overrides]]
+module = "comtypes.*"  # 只有接元大時才裝（Windows 的 COM）；沒裝的環境照樣要能檢查
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "."]
