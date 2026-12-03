@@ -35,11 +35,15 @@ fn shipped_sources() -> Vec<(PathBuf, String)> {
     files_under(&root.join("core").join("src"), &["rs"], &mut paths);
     files_under(&root.join("src-tauri").join("src"), &["rs"], &mut paths);
     files_under(&root.join("ui"), &["html", "js", "css"], &mut paths);
-    assert!(paths.len() >= 10, "找到的原始碼太少，路徑是不是變了：{paths:?}");
+    assert!(
+        paths.len() >= 10,
+        "找到的原始碼太少，路徑是不是變了：{paths:?}"
+    );
     paths
         .into_iter()
         .map(|path| {
-            let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("讀不到 {}：{e}", path.display()));
+            let text = fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("讀不到 {}：{e}", path.display()));
             (path, text)
         })
         .collect()
@@ -78,7 +82,15 @@ fn test_ac13_no_trading_commands_or_command_tables_anywhere_in_the_app() {
 #[test]
 fn test_ac13_the_app_never_reads_secrets() {
     // 金鑰只在 .env 與那兩個環境變數裡；桌面程式連名字都不該出現
-    let forbidden = [".env", "env_file", "dsn_env", "TWQUANT_PG_DSN", "TWQUANT_SUPABASE_DSN", "TELEGRAM", "password"];
+    let forbidden = [
+        ".env",
+        "env_file",
+        "dsn_env",
+        "TWQUANT_PG_DSN",
+        "TWQUANT_SUPABASE_DSN",
+        "TELEGRAM",
+        "password",
+    ];
     for (path, text) in shipped_sources() {
         for word in forbidden {
             assert!(
@@ -94,15 +106,33 @@ fn test_ac13_the_app_never_reads_secrets() {
 fn test_ac13_no_database_or_http_client_is_linked_in() {
     let root = desktop();
     let forbidden = [
-        "postgres", "sqlx", "rusqlite", "diesel", "mysql", "reqwest", "hyper", "ureq", "isahc", "curl",
-        "tauri-plugin-http", "tauri-plugin-sql", "tauri-plugin-shell", "tauri-plugin-websocket",
+        "postgres",
+        "sqlx",
+        "rusqlite",
+        "diesel",
+        "mysql",
+        "reqwest",
+        "hyper",
+        "ureq",
+        "isahc",
+        "curl",
+        "tauri-plugin-http",
+        "tauri-plugin-sql",
+        "tauri-plugin-shell",
+        "tauri-plugin-websocket",
     ];
     for manifest in ["core/Cargo.toml", "src-tauri/Cargo.toml"] {
-        let text = fs::read_to_string(root.join(manifest)).unwrap_or_else(|e| panic!("讀不到 {manifest}：{e}"));
-        let table: toml::Table = text.parse().unwrap_or_else(|e| panic!("{manifest} 格式不對：{e}"));
+        let text = fs::read_to_string(root.join(manifest))
+            .unwrap_or_else(|e| panic!("讀不到 {manifest}：{e}"));
+        let table: toml::Table = text
+            .parse()
+            .unwrap_or_else(|e| panic!("{manifest} 格式不對：{e}"));
         let mut names: Vec<String> = Vec::new();
         collect_dependency_names(&table, &mut names);
-        assert!(!names.is_empty(), "{manifest} 沒有讀到任何相依套件，檢查是不是壞了");
+        assert!(
+            !names.is_empty(),
+            "{manifest} 沒有讀到任何相依套件，檢查是不是壞了"
+        );
         for name in &names {
             assert!(
                 !forbidden.contains(&name.as_str()),
@@ -130,10 +160,20 @@ fn collect_dependency_names(table: &toml::Table, out: &mut Vec<String>) {
 fn test_ac13_the_screen_has_no_remote_scripts_and_only_calls_known_commands() {
     let root = desktop();
     let html = fs::read_to_string(root.join("ui").join("index.html")).expect("ui/index.html");
-    assert!(!html.contains("http://") && !html.contains("https://"), "畫面不能載入外面的東西");
+    assert!(
+        !html.contains("http://") && !html.contains("https://"),
+        "畫面不能載入外面的東西"
+    );
     let script = fs::read_to_string(root.join("ui").join("app.js")).expect("ui/app.js");
     // 畫面能叫的指令就這六個；多一個就要先改規格
-    let allowed = ["get_snapshot", "start_agent", "stop_agent", "set_autostart", "open_place", "quit_app"];
+    let allowed = [
+        "get_snapshot",
+        "start_agent",
+        "stop_agent",
+        "set_autostart",
+        "open_place",
+        "quit_app",
+    ];
     let mut rest = script.as_str();
     let mut seen = 0;
     while let Some(at) = rest.find("invoke(") {
@@ -143,13 +183,20 @@ fn test_ac13_the_screen_has_no_remote_scripts_and_only_calls_known_commands() {
             .chars()
             .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
             .collect();
-        assert!(allowed.contains(&name.as_str()), "畫面呼叫了清單外的指令：{name:?}");
+        assert!(
+            allowed.contains(&name.as_str()),
+            "畫面呼叫了清單外的指令：{name:?}"
+        );
         seen += 1;
     }
     assert!(seen >= 4, "只找到 {seen} 個指令呼叫，檢查是不是壞了");
-    let rust = fs::read_to_string(root.join("src-tauri").join("src").join("app.rs")).expect("app.rs");
+    let rust =
+        fs::read_to_string(root.join("src-tauri").join("src").join("app.rs")).expect("app.rs");
     for name in allowed {
-        assert!(rust.contains(&format!("fn {name}(")), "app.rs 少了指令 {name}");
+        assert!(
+            rust.contains(&format!("fn {name}(")),
+            "app.rs 少了指令 {name}"
+        );
     }
     assert_eq!(
         rust.matches("#[tauri::command]").count(),
@@ -161,18 +208,35 @@ fn test_ac13_the_screen_has_no_remote_scripts_and_only_calls_known_commands() {
 #[test]
 fn test_ac4_file_names_and_marks_match_the_python_side_word_for_word() {
     use shell_core::names;
-    let python = desktop().parent().expect("desktop 的上一層是 autotrade").join("src").join("autotrade");
+    let python = desktop()
+        .parent()
+        .expect("desktop 的上一層是 autotrade")
+        .join("src")
+        .join("autotrade");
     let read = |file: &str| {
-        fs::read_to_string(python.join(file)).unwrap_or_else(|e| panic!("讀不到 autotrade/src/autotrade/{file}：{e}"))
+        fs::read_to_string(python.join(file))
+            .unwrap_or_else(|e| panic!("讀不到 autotrade/src/autotrade/{file}：{e}"))
     };
     let expect = [
         ("cli.py", format!("AGENT_LOG = \"{}\"", names::AGENT_LOG)),
-        ("jobs.py", format!("STATUS_NAME = \"{}\"", names::STATUS_NAME)),
+        (
+            "jobs.py",
+            format!("STATUS_NAME = \"{}\"", names::STATUS_NAME),
+        ),
         ("jobs.py", format!("TICKS_NAME = \"{}\"", names::TICKS_NAME)),
         ("jobs.py", format!("HEADLINE = \"{}\"", names::HEADLINE)),
-        ("control.py", format!("HEARTBEAT_NAME = \"{}\"", names::HEARTBEAT_NAME)),
-        ("control.py", format!("INBOX_NAME = \"{}\"", names::INBOX_NAME)),
-        ("agent.py", format!("WATCHDOG_DIR = \"{}\"", names::WATCHDOG_DIR)),
+        (
+            "control.py",
+            format!("HEARTBEAT_NAME = \"{}\"", names::HEARTBEAT_NAME),
+        ),
+        (
+            "control.py",
+            format!("INBOX_NAME = \"{}\"", names::INBOX_NAME),
+        ),
+        (
+            "agent.py",
+            format!("WATCHDOG_DIR = \"{}\"", names::WATCHDOG_DIR),
+        ),
         ("cli.py", format!("\"{}\", help=", names::LAUNCH_COMMAND)),
         ("tickrelay.py", names::WARN_MARK.to_string()),
         ("agent.py", names::TROUBLE_MARKS[0].to_string()),
@@ -193,6 +257,9 @@ fn test_ac1_every_number_lives_in_defaults_toml_with_a_comment() {
     let table: toml::Table = text.parse().expect("defaults.toml 的格式");
     assert!(table.len() >= 20, "defaults.toml 的項目變少了？");
     // 兩個 crate 的 Cargo.toml、tauri 的設定都不該藏門檻；這裡只確認預設值檔讀得進來、沒有巢狀（好蓋掉）
-    assert!(table.values().all(|v| !v.is_table()), "defaults.toml 不要有巢狀的段落");
+    assert!(
+        table.values().all(|v| !v.is_table()),
+        "defaults.toml 不要有巢狀的段落"
+    );
     shell_core::settings::Settings::load(None).expect("預設值要讀得進來");
 }

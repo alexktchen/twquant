@@ -66,20 +66,37 @@ pub enum Phase {
 /// 這一輪發生了什麼（給紀錄與通知用）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    Started { pid: u32 },
-    Adopted { pid: Option<u32> },
+    Started {
+        pid: u32,
+    },
+    Adopted {
+        pid: Option<u32>,
+    },
     Died {
         code: Option<i64>,
         lived_s: i64,
         retry_in_s: i64,
         ours: bool,
     },
-    SpawnFailed { error: String, retry_in_s: i64 },
-    Blocked { reason: String },
-    StopAsked { pid: u32 },
-    StopForced { pid: u32 },
-    StopProblem { error: String },
-    Stopped { forced: bool },
+    SpawnFailed {
+        error: String,
+        retry_in_s: i64,
+    },
+    Blocked {
+        reason: String,
+    },
+    StopAsked {
+        pid: u32,
+    },
+    StopForced {
+        pid: u32,
+    },
+    StopProblem {
+        error: String,
+    },
+    Stopped {
+        forced: bool,
+    },
     /// 只從心跳檔知道的那一種，沒辦法從這裡關
     CannotStop,
 }
@@ -141,7 +158,10 @@ impl Supervisor {
         let found = match host.find_agent() {
             Ok(found) => found,
             Err(error) => {
-                self.block(format!("沒辦法確認有沒有已經在跑的交易程式，先不開：{error}"), out);
+                self.block(
+                    format!("沒辦法確認有沒有已經在跑的交易程式，先不開：{error}"),
+                    out,
+                );
                 return;
             }
         };
@@ -188,7 +208,14 @@ impl Supervisor {
         }
     }
 
-    fn on_exit(&mut self, code: Option<i64>, since: i64, ours: bool, now: i64, out: &mut Vec<Event>) {
+    fn on_exit(
+        &mut self,
+        code: Option<i64>,
+        since: i64,
+        ours: bool,
+        now: i64,
+        out: &mut Vec<Event>,
+    ) {
         self.quiet_until = now + self.timing.activity_fresh_s;
         let lived_s = now - since;
         if lived_s >= self.timing.steady_s {
@@ -227,12 +254,20 @@ impl Supervisor {
                     self.try_start(host, seen, now, &mut out);
                 }
             }
-            Phase::Running { pid: Some(pid), since, ours } => {
+            Phase::Running {
+                pid: Some(pid),
+                since,
+                ours,
+            } => {
                 if let Alive::Exited(code) = host.alive(pid) {
                     self.on_exit(code, since, ours, now, &mut out);
                 }
             }
-            Phase::Running { pid: None, since, ours } => {
+            Phase::Running {
+                pid: None,
+                since,
+                ours,
+            } => {
                 // 只從心跳檔知道的那一種：看得到是哪一支了就記下來；跡象沒了就當它結束
                 match host.find_agent() {
                     Ok(Some(pid)) => {
@@ -375,7 +410,10 @@ pub(crate) mod tests {
 
     fn started() -> (Supervisor, FakeHost) {
         let (mut sup, mut host) = (Supervisor::new(TIMING, true), FakeHost::default());
-        assert_eq!(sup.tick(&mut host, &ok(), 1000), vec![Event::Started { pid: 100 }]);
+        assert_eq!(
+            sup.tick(&mut host, &ok(), 1000),
+            vec![Event::Started { pid: 100 }]
+        );
         (sup, host)
     }
 
@@ -422,7 +460,10 @@ pub(crate) mod tests {
             ready: Ok(()),
             activity_fresh: true,
         };
-        assert_eq!(sup.tick(&mut host, &fresh, 1000), vec![Event::Adopted { pid: None }]);
+        assert_eq!(
+            sup.tick(&mut host, &fresh, 1000),
+            vec![Event::Adopted { pid: None }]
+        );
         assert!(sup.tick(&mut host, &fresh, 1001).is_empty());
         assert!(host.spawned.is_empty());
         // 後來在清單裡看得到是哪一支了：記下編號，之後就看得住它
@@ -457,7 +498,10 @@ pub(crate) mod tests {
             }]
         );
         assert!(sup.tick(&mut host, &ok(), 1041).is_empty());
-        assert_eq!(sup.tick(&mut host, &ok(), 1042), vec![Event::Started { pid: 100 }]);
+        assert_eq!(
+            sup.tick(&mut host, &ok(), 1042),
+            vec![Event::Started { pid: 100 }]
+        );
     }
 
     #[test]
@@ -470,7 +514,10 @@ pub(crate) mod tests {
         assert!(sup.tick(&mut host, &ok(), 1001).is_empty());
         assert!(host.spawned.is_empty());
         host.list_error = None;
-        assert_eq!(sup.tick(&mut host, &ok(), 1002), vec![Event::Started { pid: 100 }]);
+        assert_eq!(
+            sup.tick(&mut host, &ok(), 1002),
+            vec![Event::Started { pid: 100 }]
+        );
     }
 
     #[test]
@@ -512,7 +559,17 @@ pub(crate) mod tests {
         sup.tick(&mut host, &ok(), 1003); // 開第二個（pid 200），下次要等 4 秒
         host.exited.push((200, Some(1)));
         let events = sup.tick(&mut host, &ok(), 1003 + 120);
-        assert!(matches!(&events[..], [Event::Died { lived_s: 120, retry_in_s: 2, .. }]), "{events:?}");
+        assert!(
+            matches!(
+                &events[..],
+                [Event::Died {
+                    lived_s: 120,
+                    retry_in_s: 2,
+                    ..
+                }]
+            ),
+            "{events:?}"
+        );
     }
 
     #[test]
@@ -530,7 +587,10 @@ pub(crate) mod tests {
         );
         assert!(sup.tick(&mut host, &missing, 1001).is_empty());
         assert!(host.spawned.is_empty());
-        assert_eq!(sup.tick(&mut host, &ok(), 1002), vec![Event::Started { pid: 100 }]);
+        assert_eq!(
+            sup.tick(&mut host, &ok(), 1002),
+            vec![Event::Started { pid: 100 }]
+        );
     }
 
     #[test]
@@ -546,7 +606,10 @@ pub(crate) mod tests {
         );
         assert!(sup.tick(&mut host, &ok(), 1001).is_empty());
         host.spawn_error = None;
-        assert_eq!(sup.tick(&mut host, &ok(), 1002), vec![Event::Started { pid: 100 }]);
+        assert_eq!(
+            sup.tick(&mut host, &ok(), 1002),
+            vec![Event::Started { pid: 100 }]
+        );
     }
 
     #[test]
@@ -559,17 +622,26 @@ pub(crate) mod tests {
             activity_fresh: true,
         };
         sup.tick(&mut host, &fresh, 1010);
-        assert_eq!(sup.tick(&mut host, &fresh, 1012), vec![Event::Started { pid: 200 }]);
+        assert_eq!(
+            sup.tick(&mut host, &fresh, 1012),
+            vec![Event::Started { pid: 200 }]
+        );
     }
 
     #[test]
     fn test_ac7_stop_interrupts_first_and_does_not_restart() {
         let (mut sup, mut host) = started();
-        assert_eq!(sup.request_stop(&mut host, 1100), vec![Event::StopAsked { pid: 100 }]);
+        assert_eq!(
+            sup.request_stop(&mut host, 1100),
+            vec![Event::StopAsked { pid: 100 }]
+        );
         assert_eq!(host.interrupted, vec![100]);
         assert!(sup.tick(&mut host, &ok(), 1101).is_empty());
         host.exited.push((100, Some(0)));
-        assert_eq!(sup.tick(&mut host, &ok(), 1103), vec![Event::Stopped { forced: false }]);
+        assert_eq!(
+            sup.tick(&mut host, &ok(), 1103),
+            vec![Event::Stopped { forced: false }]
+        );
         for now in 1104..1200 {
             assert!(sup.tick(&mut host, &ok(), now).is_empty());
         }
@@ -583,12 +655,18 @@ pub(crate) mod tests {
         let (mut sup, mut host) = started();
         sup.request_stop(&mut host, 1100);
         assert!(sup.tick(&mut host, &ok(), 1114).is_empty());
-        assert_eq!(sup.tick(&mut host, &ok(), 1115), vec![Event::StopForced { pid: 100 }]);
+        assert_eq!(
+            sup.tick(&mut host, &ok(), 1115),
+            vec![Event::StopForced { pid: 100 }]
+        );
         // 只強制一次
         assert!(sup.tick(&mut host, &ok(), 1116).is_empty());
         assert_eq!(host.killed, vec![100]);
         host.exited.push((100, None));
-        assert_eq!(sup.tick(&mut host, &ok(), 1117), vec![Event::Stopped { forced: true }]);
+        assert_eq!(
+            sup.tick(&mut host, &ok(), 1117),
+            vec![Event::Stopped { forced: true }]
+        );
     }
 
     #[test]
@@ -605,7 +683,10 @@ pub(crate) mod tests {
                 }
             ]
         );
-        assert_eq!(sup.tick(&mut host, &ok(), 1115), vec![Event::StopForced { pid: 100 }]);
+        assert_eq!(
+            sup.tick(&mut host, &ok(), 1115),
+            vec![Event::StopForced { pid: 100 }]
+        );
     }
 
     #[test]
@@ -615,7 +696,10 @@ pub(crate) mod tests {
         host.exited.push((100, Some(0)));
         sup.tick(&mut host, &ok(), 1101);
         sup.request_start();
-        assert_eq!(sup.tick(&mut host, &ok(), 1102), vec![Event::Started { pid: 200 }]);
+        assert_eq!(
+            sup.tick(&mut host, &ok(), 1102),
+            vec![Event::Started { pid: 200 }]
+        );
     }
 
     #[test]
@@ -640,7 +724,10 @@ pub(crate) mod tests {
         let (mut sup, mut host) = (Supervisor::new(TIMING, true), FakeHost::default());
         host.external = Some(23560);
         sup.tick(&mut host, &ok(), 1000);
-        assert_eq!(sup.request_stop(&mut host, 1001), vec![Event::StopAsked { pid: 23560 }]);
+        assert_eq!(
+            sup.request_stop(&mut host, 1001),
+            vec![Event::StopAsked { pid: 23560 }]
+        );
         assert_eq!(host.interrupted, vec![23560]);
     }
 

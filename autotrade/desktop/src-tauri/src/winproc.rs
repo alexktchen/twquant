@@ -126,7 +126,8 @@ impl WinHost {
         if let Some(parent) = self.console_log.parent() {
             fs::create_dir_all(parent).map_err(problem)?;
         }
-        let too_big = fs::metadata(&self.console_log).is_ok_and(|meta| meta.len() > CONSOLE_LOG_MAX_BYTES);
+        let too_big =
+            fs::metadata(&self.console_log).is_ok_and(|meta| meta.len() > CONSOLE_LOG_MAX_BYTES);
         OpenOptions::new()
             .create(true)
             .append(!too_big)
@@ -201,7 +202,9 @@ impl Host for WinHost {
             .map_err(|e| format!("送不出中斷：{e}"))?;
         match status.code() {
             Some(0) => Ok(()),
-            Some(3) => Err("接不上交易程式的主控台（它可能已經結束，或不是用主控台開的）".to_string()),
+            Some(3) => {
+                Err("接不上交易程式的主控台（它可能已經結束，或不是用主控台開的）".to_string())
+            }
             other => Err(format!("送中斷的小幫手回報失敗（{other:?}）")),
         }
     }

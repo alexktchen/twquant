@@ -49,7 +49,8 @@ pub struct Line {
 
 fn is_digits(text: &str, at: &[usize]) -> bool {
     let bytes = text.as_bytes();
-    at.iter().all(|i| bytes.get(*i).is_some_and(u8::is_ascii_digit))
+    at.iter()
+        .all(|i| bytes.get(*i).is_some_and(u8::is_ascii_digit))
 }
 
 /// `2026-12-03 09:44:58`
@@ -67,10 +68,7 @@ fn is_stamp(text: &str) -> bool {
 /// `09:44:57`
 fn is_clock(text: &str) -> bool {
     let bytes = text.as_bytes();
-    bytes.len() == 8
-        && is_digits(text, &[0, 1, 3, 4, 6, 7])
-        && bytes[2] == b':'
-        && bytes[5] == b':'
+    bytes.len() == 8 && is_digits(text, &[0, 1, 3, 4, 6, 7]) && bytes[2] == b':' && bytes[5] == b':'
 }
 
 fn kind_of(text: &str) -> Kind {
@@ -96,7 +94,9 @@ fn kind_of(text: &str) -> Kind {
 pub fn parse(raw: &str) -> Line {
     let raw = raw.trim_end();
     let (date, stamp_time, rest) = match (raw.get(..19), raw.get(19..)) {
-        (Some(stamp), Some(rest)) if is_stamp(stamp) && (rest.is_empty() || rest.starts_with(' ')) => {
+        (Some(stamp), Some(rest))
+            if is_stamp(stamp) && (rest.is_empty() || rest.starts_with(' ')) =>
+        {
             (&stamp[..10], &stamp[11..], rest.trim_start())
         }
         _ => ("", "", raw),
@@ -110,7 +110,9 @@ pub fn parse(raw: &str) -> Line {
         _ => ("", rest),
     };
     let (time, rest) = match (rest.get(..8), rest.get(8..)) {
-        (Some(clock), Some(after)) if is_clock(clock) && (after.is_empty() || after.starts_with(' ')) => {
+        (Some(clock), Some(after))
+            if is_clock(clock) && (after.is_empty() || after.starts_with(' ')) =>
+        {
             (clock, after.trim_start())
         }
         _ => (stamp_time, rest),
@@ -174,7 +176,9 @@ impl Tail {
         let mut data = Vec::new();
         if len > self.offset {
             file.seek(SeekFrom::Start(self.offset))?;
-            file.by_ref().take(len - self.offset).read_to_end(&mut data)?;
+            file.by_ref()
+                .take(len - self.offset)
+                .read_to_end(&mut data)?;
             self.offset += data.len() as u64;
         }
         let mut buffer = std::mem::take(&mut self.partial);
@@ -250,7 +254,8 @@ mod tests {
     use std::io::Write;
 
     fn temp_file(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("shell-core-logtail-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("shell-core-logtail-{}-{name}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("agent.log");
         let _ = fs::remove_file(&path);
@@ -258,7 +263,11 @@ mod tests {
     }
 
     fn append(path: &Path, text: &str) {
-        let mut file = fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .unwrap();
         file.write_all(text.as_bytes()).unwrap();
     }
 
@@ -267,33 +276,52 @@ mod tests {
         // 這幾行是 2026-12-03 這台電腦上 agent.log 裡真的有的
         let fill = parse("2026-12-03 09:44:58 [run] 09:44:57  S000001 BUY 1 口 MOMENTUM/INITIAL_BREAKOUT 結構停損 41510.4");
         assert_eq!(
-            (fill.date.as_str(), fill.time.as_str(), fill.source.as_str(), fill.kind),
+            (
+                fill.date.as_str(),
+                fill.time.as_str(),
+                fill.source.as_str(),
+                fill.kind
+            ),
             ("2026-12-03", "09:44:57", "run", Kind::Normal)
         );
-        assert_eq!(fill.text, "S000001 BUY 1 口 MOMENTUM/INITIAL_BREAKOUT 結構停損 41510.4");
+        assert_eq!(
+            fill.text,
+            "S000001 BUY 1 口 MOMENTUM/INITIAL_BREAKOUT 結構停損 41510.4"
+        );
 
         let own = parse("2026-12-03 00:00:00 00:00:00 換日：收掉昨天的程序，開 2026-12-03 的");
         assert_eq!((own.source.as_str(), own.time.as_str()), ("", "00:00:00"));
         assert_eq!(own.text, "換日：收掉昨天的程序，開 2026-12-03 的");
 
         let no_inner = parse("2026-12-03 13:46:00 [run] 收盤結算完了：今天不再交易；繼續聽指令到半夜（按「啟動」會回報今天已經收盤）。");
-        assert_eq!((no_inner.time.as_str(), no_inner.source.as_str()), ("13:46:00", "run"));
+        assert_eq!(
+            (no_inner.time.as_str(), no_inner.source.as_str()),
+            ("13:46:00", "run")
+        );
     }
 
     #[test]
     fn test_ac4_lines_are_sorted_into_five_kinds() {
         let ok = parse("2026-12-03 13:47:01 [ticks] 13:47:00 ※ 今天的行情檢查過了：08:45:00～13:44:59 共 164487 筆，沒有發現漏錄。");
         assert_eq!((ok.kind, ok.record_check), (Kind::Check, true));
-        assert_eq!(ok.text, "今天的行情檢查過了：08:45:00～13:44:59 共 164487 筆，沒有發現漏錄。");
+        assert_eq!(
+            ok.text,
+            "今天的行情檢查過了：08:45:00～13:44:59 共 164487 筆，沒有發現漏錄。"
+        );
 
         let missed = parse("2026-11-30 20:22:02 [ticks] 20:22:01 ※ ⚠ 讀不到行情資料庫，沒辦法檢查今天有沒有漏錄，而且這段時間的行情很可能正在漏：本機資料庫（Docker）有開嗎？");
         assert_eq!((missed.kind, missed.record_check), (Kind::Warn, true));
-        assert!(missed.text.starts_with("讀不到行情資料庫"), "{}", missed.text);
+        assert!(
+            missed.text.starts_with("讀不到行情資料庫"),
+            "{}",
+            missed.text
+        );
 
         let died = parse("2026-11-29 00:55:58 00:55:58 run 自己結束了（結束碼 3221226091，活了 1 秒）：4 秒後重開。原因看 run.log");
         assert_eq!((died.kind, died.record_check), (Kind::Trouble, false));
 
-        let remote = parse("2026-12-03 09:38:41 [run] 09:38:40  收到遠端啟動（第 84 號，09:38:39 按下）");
+        let remote =
+            parse("2026-12-03 09:38:41 [run] 09:38:40  收到遠端啟動（第 84 號，09:38:39 按下）");
         assert_eq!(remote.kind, Kind::Remote);
 
         let plain = parse("2026-12-03 08:44:45 [run] 08:44:45 還沒開盤（08:45 開盤），等行情中。");
@@ -303,13 +331,22 @@ mod tests {
     #[test]
     fn test_ac4_a_line_that_does_not_fit_the_shape_is_kept_whole() {
         let odd = parse("Traceback (most recent call last):");
-        assert_eq!((odd.date.as_str(), odd.time.as_str(), odd.source.as_str()), ("", "", ""));
+        assert_eq!(
+            (odd.date.as_str(), odd.time.as_str(), odd.source.as_str()),
+            ("", "", "")
+        );
         assert_eq!(odd.text, "Traceback (most recent call last):");
         // 中文字不會被切在半個字上
         let chinese = parse("交易 agent 開始（TMF、策略 momentum、模擬）：每天從待命開始");
-        assert_eq!(chinese.text, "交易 agent 開始（TMF、策略 momentum、模擬）：每天從待命開始");
+        assert_eq!(
+            chinese.text,
+            "交易 agent 開始（TMF、策略 momentum、模擬）：每天從待命開始"
+        );
         let bracket = parse("2026-12-03 09:00:00 [不是 來源] 內容");
-        assert_eq!((bracket.source.as_str(), bracket.text.as_str()), ("", "[不是 來源] 內容"));
+        assert_eq!(
+            (bracket.source.as_str(), bracket.text.as_str()),
+            ("", "[不是 來源] 內容")
+        );
     }
 
     #[test]
@@ -317,19 +354,37 @@ mod tests {
         let path = temp_file("new-lines");
         let mut tail = Tail::new();
         // 檔案還沒有：沒有新行，也還不算「打開過」
-        assert_eq!(tail.poll(&path, 1000).unwrap(), Batch { lines: vec![], first: false });
+        assert_eq!(
+            tail.poll(&path, 1000).unwrap(),
+            Batch {
+                lines: vec![],
+                first: false
+            }
+        );
 
         append(&path, "第一行\n第二行\n半");
         let batch = tail.poll(&path, 1000).unwrap();
-        assert_eq!((batch.lines, batch.first), (vec!["第一行".to_string(), "第二行".to_string()], true));
+        assert_eq!(
+            (batch.lines, batch.first),
+            (vec!["第一行".to_string(), "第二行".to_string()], true)
+        );
 
         // 沒有新東西
-        assert_eq!(tail.poll(&path, 1000).unwrap(), Batch { lines: vec![], first: false });
+        assert_eq!(
+            tail.poll(&path, 1000).unwrap(),
+            Batch {
+                lines: vec![],
+                first: false
+            }
+        );
 
         // 半行寫完了，再多一行（含 Windows 的換行）
         append(&path, "行寫完\r\n第四行\n");
         let batch = tail.poll(&path, 1000).unwrap();
-        assert_eq!((batch.lines, batch.first), (vec!["半行寫完".to_string(), "第四行".to_string()], false));
+        assert_eq!(
+            (batch.lines, batch.first),
+            (vec!["半行寫完".to_string(), "第四行".to_string()], false)
+        );
     }
 
     #[test]
@@ -339,7 +394,10 @@ mod tests {
         let mut tail = Tail::new();
         // 最後 15 個位元組從第二行中間開始：那半行不要
         let batch = tail.poll(&path, 15).unwrap();
-        assert_eq!((batch.lines, batch.first), (vec!["cccccccccc".to_string()], true));
+        assert_eq!(
+            (batch.lines, batch.first),
+            (vec!["cccccccccc".to_string()], true)
+        );
     }
 
     #[test]
@@ -349,7 +407,10 @@ mod tests {
         let mut tail = Tail::new();
         tail.poll(&path, 1000).unwrap();
         fs::write(&path, "新的\n").unwrap();
-        assert_eq!(tail.poll(&path, 1000).unwrap().lines, vec!["新的".to_string()]);
+        assert_eq!(
+            tail.poll(&path, 1000).unwrap().lines,
+            vec!["新的".to_string()]
+        );
     }
 
     #[test]
@@ -360,7 +421,9 @@ mod tests {
                 "2026-12-03 08:{minute}:45 [run] 08:{minute}:45 還沒開盤（08:45 開盤），等行情中。"
             )));
         }
-        book.push(parse("2026-12-03 08:47:00 [ticks] 08:47:00 ※ 今天的行情檢查過了：沒有發現漏錄。"));
+        book.push(parse(
+            "2026-12-03 08:47:00 [ticks] 08:47:00 ※ 今天的行情檢查過了：沒有發現漏錄。",
+        ));
         let lines = book.lines();
         assert_eq!(lines.len(), 2);
         assert_eq!((lines[0].repeats, lines[0].time.as_str()), (5, "08:44:45"));
@@ -391,7 +454,9 @@ mod tests {
         book.push(parse("2026-12-02 13:47:00 [ticks] 13:47:00 ※ 昨天的檢查"));
         book.push(parse("2026-12-03 08:47:00 [ticks] 08:47:00 ※ 開盤後的檢查"));
         book.push(parse("2026-12-03 09:00:00 [run] 09:00:00 不是檢查"));
-        book.push(parse("2026-12-03 13:47:01 [ticks] 13:47:00 ※ ⚠ 收盤後的檢查"));
+        book.push(parse(
+            "2026-12-03 13:47:01 [ticks] 13:47:00 ※ ⚠ 收盤後的檢查",
+        ));
         let today: Vec<String> = book
             .record_checks("2026-12-03", 6)
             .into_iter()

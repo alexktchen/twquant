@@ -47,7 +47,10 @@ impl Located {
 
     /// 紀錄資料夾（讀不到啟動設定檔時不知道）。
     pub fn data_dir(&self) -> Option<&Path> {
-        self.launch.as_ref().ok().map(|launch| launch.data_dir.as_path())
+        self.launch
+            .as_ref()
+            .ok()
+            .map(|launch| launch.data_dir.as_path())
     }
 }
 
@@ -143,7 +146,10 @@ pub fn last_lines(path: &Path, keep: usize) -> Vec<String> {
         return Vec::new();
     };
     let text = String::from_utf8_lossy(&bytes);
-    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
     let skip = lines.len().saturating_sub(keep);
     lines[skip..].iter().map(|line| line.to_string()).collect()
 }
@@ -173,11 +179,20 @@ pub fn agent_view(phase: &Phase, now: i64) -> AgentView {
     match phase {
         Phase::Off => view(
             "off",
-            Lamp::new(Tone::Warn, "沒有在跑", "沒開的時候不會接指令，行情也沒有人接。"),
+            Lamp::new(
+                Tone::Warn,
+                "沒有在跑",
+                "沒開的時候不會接指令，行情也沒有人接。",
+            ),
             true,
             false,
         ),
-        Phase::Blocked { reason } => view("blocked", Lamp::new(Tone::Bad, "開不起來", reason), false, false),
+        Phase::Blocked { reason } => view(
+            "blocked",
+            Lamp::new(Tone::Bad, "開不起來", reason),
+            false,
+            false,
+        ),
         Phase::Waiting { until } => view(
             "waiting",
             Lamp::new(
@@ -189,7 +204,11 @@ pub fn agent_view(phase: &Phase, now: i64) -> AgentView {
             true,
         ),
         Phase::Running { pid, since, ours } => {
-            let whose = if *ours { "" } else { "（不是這個程式開的，接手顯示）" };
+            let whose = if *ours {
+                ""
+            } else {
+                "（不是這個程式開的，接手顯示）"
+            };
             AgentView {
                 pid: *pid,
                 ours: *ours,
@@ -236,7 +255,9 @@ pub fn heartbeat_lamp(agent_running: bool, age_s: Option<i64>, stale_s: i64) -> 
             "還沒有心跳",
             "交易的那一半每天半夜過後才開，剛開起來也要等幾秒。",
         ),
-        Some(age) if age <= stale_s => Lamp::new(Tone::Ok, "正常", &format!("{}還在回應。", age_text(age))),
+        Some(age) if age <= stale_s => {
+            Lamp::new(Tone::Ok, "正常", &format!("{}還在回應。", age_text(age)))
+        }
         Some(age) => Lamp::new(
             Tone::Warn,
             "太久沒更新",
@@ -310,7 +331,9 @@ mod tests {
         let day = DayState::Loaded(day_view(REAL).unwrap());
         for phase in [
             Phase::Off,
-            Phase::Blocked { reason: "找不到".into() },
+            Phase::Blocked {
+                reason: "找不到".into(),
+            },
             Phase::Waiting { until: 200 },
             Phase::Stopping {
                 pid: 7,
@@ -320,7 +343,11 @@ mod tests {
         ] {
             let agent = agent_view(&phase, 160);
             let lamp = overall(&agent, &heartbeat_lamp(false, None, 60), &day);
-            assert_eq!((lamp.tone, lamp.label.as_str()), (Tone::Warn, "交易程式沒有在跑"), "{phase:?}");
+            assert_eq!(
+                (lamp.tone, lamp.label.as_str()),
+                (Tone::Warn, "交易程式沒有在跑"),
+                "{phase:?}"
+            );
         }
     }
 
@@ -328,11 +355,18 @@ mod tests {
     fn test_ac9_stale_heartbeat_is_yellow() {
         let day = DayState::Loaded(day_view(REAL).unwrap());
         let lamp = overall(&running(), &heartbeat_lamp(true, Some(61), 60), &day);
-        assert_eq!((lamp.tone, lamp.label.as_str()), (Tone::Warn, "心跳太久沒更新"));
+        assert_eq!(
+            (lamp.tone, lamp.label.as_str()),
+            (Tone::Warn, "心跳太久沒更新")
+        );
         // 剛好在門檻上還算正常
         assert_eq!(heartbeat_lamp(true, Some(60), 60).tone, Tone::Ok);
         // 交易的那一半還沒開（半夜剛換日）不算出事
-        let lamp = overall(&running(), &heartbeat_lamp(true, None, 60), &DayState::Missing);
+        let lamp = overall(
+            &running(),
+            &heartbeat_lamp(true, None, 60),
+            &DayState::Missing,
+        );
         assert_eq!(lamp.tone, Tone::Off);
     }
 
@@ -341,16 +375,29 @@ mod tests {
         use crate::status::tests::with;
         use serde_json::json;
         let cases = [
-            (with(&[("state", json!("halted")), ("halt", json!("kill"))]), Tone::Bad),
-            (with(&[("status", json!("live")), ("armed", json!(true))]), Tone::Ok),
-            (with(&[("status", json!("live")), ("armed", json!(false))]), Tone::Standby),
+            (
+                with(&[("state", json!("halted")), ("halt", json!("kill"))]),
+                Tone::Bad,
+            ),
+            (
+                with(&[("status", json!("live")), ("armed", json!(true))]),
+                Tone::Ok,
+            ),
+            (
+                with(&[("status", json!("live")), ("armed", json!(false))]),
+                Tone::Standby,
+            ),
             (REAL.to_string(), Tone::Off),
         ];
         for (text, tone) in cases {
             let day = DayState::Loaded(day_view(&text).unwrap());
             assert_eq!(overall(&running(), &fine_heartbeat(), &day).tone, tone);
         }
-        let broken = overall(&running(), &fine_heartbeat(), &DayState::Broken("讀不懂".into()));
+        let broken = overall(
+            &running(),
+            &fine_heartbeat(),
+            &DayState::Broken("讀不懂".into()),
+        );
         assert_eq!(broken.tone, Tone::Warn);
     }
 
@@ -388,7 +435,10 @@ mod tests {
         let base = std::env::temp_dir().join(format!("shell-core-view-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let now = crate::clock::unix_now();
-        assert_eq!(activity_age_s(&base, &["2026-12-03", "2026-12-02"], now), None);
+        assert_eq!(
+            activity_age_s(&base, &["2026-12-03", "2026-12-02"], now),
+            None
+        );
         // 只有昨天資料夾裡看門程式的指令檔（半夜剛換日的樣子）
         let watchdog = base.join("2026-12-02").join(WATCHDOG_DIR);
         fs::create_dir_all(&watchdog).unwrap();

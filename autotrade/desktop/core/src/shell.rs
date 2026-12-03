@@ -214,7 +214,10 @@ impl Shell {
 
         // 跟著 agent.log
         if let Some(dir) = &data_dir {
-            match self.tail.poll(&dir.join(AGENT_LOG), self.settings.log_first_read_bytes) {
+            match self
+                .tail
+                .poll(&dir.join(AGENT_LOG), self.settings.log_first_read_bytes)
+            {
                 Ok(batch) => {
                     self.tail_error = None;
                     for raw in &batch.lines {
@@ -285,7 +288,8 @@ impl Shell {
             }
             DayState::Missing => (
                 None,
-                "今天還沒有狀態：交易程式收到第一筆行情才會寫（開盤前、休市日都是這樣）。".to_string(),
+                "今天還沒有狀態：交易程式收到第一筆行情才會寫（開盤前、休市日都是這樣）。"
+                    .to_string(),
             ),
             DayState::Broken(error) => (None, error.clone()),
         };
@@ -297,11 +301,15 @@ impl Shell {
             day: day_view,
             day_note,
             checks: check_list,
-            record: self.book.record_checks(&today, self.settings.record_keep_lines),
+            record: self
+                .book
+                .record_checks(&today, self.settings.record_keep_lines),
             log: self.book.lines(),
             console_tail,
             autostart: self.autostart,
-            data_dir: data_dir.map(|dir| dir.display().to_string()).unwrap_or_default(),
+            data_dir: data_dir
+                .map(|dir| dir.display().to_string())
+                .unwrap_or_default(),
             website_url: self.settings.website_url.clone(),
             version: self.version.clone(),
             today,
@@ -359,7 +367,8 @@ mod tests {
     impl World {
         fn new() -> World {
             let n = SEQ.fetch_add(1, Ordering::SeqCst);
-            let base = std::env::temp_dir().join(format!("shell-core-world-{}-{n}", std::process::id()));
+            let base =
+                std::env::temp_dir().join(format!("shell-core-world-{}-{n}", std::process::id()));
             let _ = fs::remove_dir_all(&base);
             let install = base.join("Programs").join("twquant-agent");
             let data = base.join("data");
@@ -456,7 +465,11 @@ mod tests {
         let (mut shell, mut host, mut net) = (world.shell(), FakeHost::default(), probe(true));
         let out = shell.step(&mut host, &mut net, world.now);
         assert_eq!(out.snapshot.day, None);
-        assert!(out.snapshot.day_note.contains("今天還沒有狀態"), "{}", out.snapshot.day_note);
+        assert!(
+            out.snapshot.day_note.contains("今天還沒有狀態"),
+            "{}",
+            out.snapshot.day_note
+        );
         assert_eq!(out.snapshot.lamp.tone, Tone::Off);
 
         fs::write(world.day_dir().join(STATUS_NAME), REAL).unwrap();
@@ -472,18 +485,38 @@ mod tests {
         let (mut shell, mut host, mut net) = (world.shell(), FakeHost::default(), probe(true));
         let path = world.day_dir().join(STATUS_NAME);
         fs::write(&path, REAL).unwrap();
-        assert!(shell.step(&mut host, &mut net, world.now).snapshot.day.is_some());
+        assert!(shell
+            .step(&mut host, &mut net, world.now)
+            .snapshot
+            .day
+            .is_some());
         fs::write(&path, "{\"schema\": 1, \"da").unwrap();
         // 預設連續 3 次才講：前兩次先用上一份
-        assert!(shell.step(&mut host, &mut net, world.now + 1).snapshot.day.is_some());
-        assert!(shell.step(&mut host, &mut net, world.now + 2).snapshot.day.is_some());
+        assert!(shell
+            .step(&mut host, &mut net, world.now + 1)
+            .snapshot
+            .day
+            .is_some());
+        assert!(shell
+            .step(&mut host, &mut net, world.now + 2)
+            .snapshot
+            .day
+            .is_some());
         let out = shell.step(&mut host, &mut net, world.now + 3);
         assert_eq!(out.snapshot.day, None);
-        assert!(out.snapshot.day_note.contains("讀不懂"), "{}", out.snapshot.day_note);
+        assert!(
+            out.snapshot.day_note.contains("讀不懂"),
+            "{}",
+            out.snapshot.day_note
+        );
         assert_eq!(out.snapshot.lamp.tone, Tone::Warn);
         // 好了就馬上恢復
         fs::write(&path, REAL).unwrap();
-        assert!(shell.step(&mut host, &mut net, world.now + 4).snapshot.day.is_some());
+        assert!(shell
+            .step(&mut host, &mut net, world.now + 4)
+            .snapshot
+            .day
+            .is_some());
     }
 
     #[test]
@@ -498,9 +531,22 @@ mod tests {
              {today} 08:47:00 [ticks] 08:47:00 ※ 今天的行情檢查過了：08:45:00～08:47:00 共 3385 筆，沒有發現漏錄。\n"
         ));
         let out = shell.step(&mut host, &mut net, world.now);
-        let texts: Vec<&str> = out.snapshot.record.iter().map(|l| l.text.as_str()).collect();
-        assert_eq!(texts, vec!["今天的行情檢查過了：08:45:00～08:47:00 共 3385 筆，沒有發現漏錄。"]);
-        let waiting: Vec<&Line> = out.snapshot.log.iter().filter(|l| l.text.starts_with("還沒開盤")).collect();
+        let texts: Vec<&str> = out
+            .snapshot
+            .record
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect();
+        assert_eq!(
+            texts,
+            vec!["今天的行情檢查過了：08:45:00～08:47:00 共 3385 筆，沒有發現漏錄。"]
+        );
+        let waiting: Vec<&Line> = out
+            .snapshot
+            .log
+            .iter()
+            .filter(|l| l.text.starts_with("還沒開盤"))
+            .collect();
         assert_eq!((waiting.len(), waiting[0].repeats), (1, 2));
     }
 
@@ -509,18 +555,24 @@ mod tests {
         let world = World::new();
         let (mut shell, mut host, mut net) = (world.shell(), FakeHost::default(), probe(true));
         let today = &world.today;
-        let warning = format!("{today} 20:22:02 [ticks] 20:22:01 ※ ⚠ 讀不到行情資料庫，沒辦法檢查今天有沒有漏錄\n");
+        let warning = format!(
+            "{today} 20:22:02 [ticks] 20:22:01 ※ ⚠ 讀不到行情資料庫，沒辦法檢查今天有沒有漏錄\n"
+        );
         world.log(&warning);
         let out = shell.step(&mut host, &mut net, world.now);
         assert!(out.toasts.is_empty(), "舊紀錄不該通知：{:?}", out.toasts);
 
-        world.log(&format!("{today} 20:30:00 [ticks] 20:30:00 ※ ⚠ 今天的行情可能有漏錄：行情停在 10:00:00\n"));
+        world.log(&format!(
+            "{today} 20:30:00 [ticks] 20:30:00 ※ ⚠ 今天的行情可能有漏錄：行情停在 10:00:00\n"
+        ));
         let out = shell.step(&mut host, &mut net, world.now + 1);
         assert_eq!(out.toasts.len(), 1);
         assert_eq!(out.toasts[0].title, "行情可能漏錄");
 
         // 一模一樣的再來一次：這段時間內不重複
-        world.log(&format!("{today} 20:31:00 [ticks] 20:31:00 ※ ⚠ 今天的行情可能有漏錄：行情停在 10:00:00\n"));
+        world.log(&format!(
+            "{today} 20:31:00 [ticks] 20:31:00 ※ ⚠ 今天的行情可能有漏錄：行情停在 10:00:00\n"
+        ));
         let out = shell.step(&mut host, &mut net, world.now + 2);
         assert!(out.toasts.is_empty(), "{:?}", out.toasts);
     }
@@ -567,7 +619,11 @@ mod tests {
         assert_eq!(out.snapshot.agent.state, "blocked");
         assert_eq!(check_level(&out.snapshot, "agent"), Level::Bad);
         assert_eq!(out.snapshot.lamp.tone, Tone::Warn);
-        assert!(out.toasts.iter().any(|t| t.title == "交易程式沒有在跑"), "{:?}", out.toasts);
+        assert!(
+            out.toasts.iter().any(|t| t.title == "交易程式沒有在跑"),
+            "{:?}",
+            out.toasts
+        );
         // 裝好之後，下一次檢查就自己開
         fs::write(world.install.join("twquant-agent.exe"), b"").unwrap();
         shell.step(&mut host, &mut net, world.now + 5);
@@ -577,13 +633,26 @@ mod tests {
     #[test]
     fn test_ac1_broken_launch_file_is_named_and_nothing_is_started() {
         let world = World::new();
-        fs::write(world.install.join("launch.toml"), "config = \"configs/tmf_sim.toml\"\n").unwrap();
+        fs::write(
+            world.install.join("launch.toml"),
+            "config = \"configs/tmf_sim.toml\"\n",
+        )
+        .unwrap();
         let (mut shell, mut host, mut net) = (world.shell(), FakeHost::default(), probe(true));
         let out = shell.step(&mut host, &mut net, world.now);
         assert!(host.spawned.is_empty());
-        let launch = out.snapshot.checks.iter().find(|c| c.id == "launch").unwrap();
+        let launch = out
+            .snapshot
+            .checks
+            .iter()
+            .find(|c| c.id == "launch")
+            .unwrap();
         assert_eq!(launch.level, Level::Bad);
-        assert!(launch.detail.contains("launch.toml") && launch.detail.contains("dir"), "{}", launch.detail);
+        assert!(
+            launch.detail.contains("launch.toml") && launch.detail.contains("dir"),
+            "{}",
+            launch.detail
+        );
         assert!(out.snapshot.day_note.contains("不知道紀錄放在哪"));
     }
 
@@ -601,7 +670,11 @@ mod tests {
         let out = shell.step(&mut host, &mut net, world.now + 3);
         assert_eq!(out.snapshot.agent.state, "off");
         assert!(shell.settled());
-        assert!(out.toasts.is_empty(), "自己按的關掉不用通知：{:?}", out.toasts);
+        assert!(
+            out.toasts.is_empty(),
+            "自己按的關掉不用通知：{:?}",
+            out.toasts
+        );
         // 關掉之後不會自己再開
         shell.step(&mut host, &mut net, world.now + 60);
         assert_eq!(host.spawned, vec![100]);
@@ -615,13 +688,20 @@ mod tests {
         let world = World::new();
         let (mut shell, mut host, mut net) = (world.shell(), FakeHost::default(), probe(true));
         shell.step(&mut host, &mut net, world.now);
-        fs::write(world.base.join("agent-console.log"), "ConfigError: 設定檔少了 [agent]\n").unwrap();
+        fs::write(
+            world.base.join("agent-console.log"),
+            "ConfigError: 設定檔少了 [agent]\n",
+        )
+        .unwrap();
         host.exited.push((100, Some(1)));
         let out = shell.step(&mut host, &mut net, world.now + 1);
         assert_eq!(out.toasts.len(), 1);
         assert_eq!(out.toasts[0].title, "交易程式自己結束了");
         assert_eq!(out.snapshot.agent.state, "waiting");
-        assert_eq!(out.snapshot.console_tail, vec!["ConfigError: 設定檔少了 [agent]"]);
+        assert_eq!(
+            out.snapshot.console_tail,
+            vec!["ConfigError: 設定檔少了 [agent]"]
+        );
         let out = shell.step(&mut host, &mut net, world.now + 3);
         assert_eq!(host.spawned, vec![100, 200]);
         assert!(out.snapshot.console_tail.is_empty());

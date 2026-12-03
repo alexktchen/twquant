@@ -158,9 +158,9 @@ fn event_text(text: &str) -> String {
         ("（order_rate）", "（送單太頻繁）"),
         ("（broker_reject）", "（連續被券商拒絕）"),
     ];
-    short
-        .iter()
-        .fold(text.to_string(), |acc, (code, plain)| acc.replace(code, plain))
+    short.iter().fold(text.to_string(), |acc, (code, plain)| {
+        acc.replace(code, plain)
+    })
 }
 
 /// 今日大事的分類名稱與是不是要人處理的那種。不認得的種類照原樣給。
@@ -328,7 +328,10 @@ pub(crate) mod tests {
     fn test_ac3_real_status_file_reads_into_plain_words() {
         let view = day_view(REAL).unwrap();
         assert_eq!(view.lamp, Lamp::new(Tone::Off, "已收盤", "今天不再交易"));
-        assert_eq!((view.mode.as_str(), view.strategy.as_str()), ("模擬", "動能順勢"));
+        assert_eq!(
+            (view.mode.as_str(), view.strategy.as_str()),
+            ("模擬", "動能順勢")
+        );
         assert_eq!(view.position_text, "沒有部位");
         assert_eq!((view.day_pnl_twd, view.costs_twd), (-22.0, 92.0));
         assert_eq!((view.entries, view.max_entries), (2, Some(6)));
@@ -353,17 +356,33 @@ pub(crate) mod tests {
     fn test_ac3_lamp_priority_matches_the_website() {
         use serde_json::json;
         // 停手最優先，連已收盤、待命都蓋過
-        let v = day_view(&with(&[("state", json!("halted")), ("halt", json!("kill"))])).unwrap();
+        let v = day_view(&with(&[
+            ("state", json!("halted")),
+            ("halt", json!("kill")),
+        ]))
+        .unwrap();
         assert_eq!(v.lamp, Lamp::new(Tone::Bad, "停手", "緊急停止，要人工解除"));
         let v = live(&[("state", json!("suspended")), ("halt", json!("order_rate"))]);
-        assert_eq!((v.lamp.tone, v.lamp.label.as_str()), (Tone::Bad, "暫停送單"));
+        assert_eq!(
+            (v.lamp.tone, v.lamp.label.as_str()),
+            (Tone::Bad, "暫停送單")
+        );
         let v = live(&[("state", json!("link_down")), ("armed", json!(false))]);
-        assert_eq!((v.lamp.tone, v.lamp.label.as_str()), (Tone::Warn, "券商連線中斷"));
+        assert_eq!(
+            (v.lamp.tone, v.lamp.label.as_str()),
+            (Tone::Warn, "券商連線中斷")
+        );
         // 盤中：暫停 → 待命 → 運作中
         let v = live(&[("paused", json!(true)), ("armed", json!(false))]);
-        assert_eq!((v.lamp.tone, v.lamp.label.as_str()), (Tone::Warn, "暫停自動交易"));
+        assert_eq!(
+            (v.lamp.tone, v.lamp.label.as_str()),
+            (Tone::Warn, "暫停自動交易")
+        );
         let v = live(&[("armed", json!(false))]);
-        assert_eq!((v.lamp.tone, v.lamp.label.as_str()), (Tone::Standby, "待命"));
+        assert_eq!(
+            (v.lamp.tone, v.lamp.label.as_str()),
+            (Tone::Standby, "待命")
+        );
         let v = live(&[("armed", json!(true))]);
         assert_eq!((v.lamp.tone, v.lamp.label.as_str()), (Tone::Ok, "運作中"));
     }
@@ -402,7 +421,9 @@ pub(crate) mod tests {
         use serde_json::json;
         assert!(day_view("").unwrap_err().contains("讀不懂"));
         assert!(day_view("{\"schema\":1}").unwrap_err().contains("讀不懂"));
-        assert!(day_view(&with(&[("schema", json!(2))])).unwrap_err().contains("版本"));
+        assert!(day_view(&with(&[("schema", json!(2))]))
+            .unwrap_err()
+            .contains("版本"));
     }
 
     #[test]

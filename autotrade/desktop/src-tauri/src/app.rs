@@ -50,7 +50,9 @@ type Shared = Arc<Mutex<Inner>>;
 
 fn lock(shared: &Shared) -> MutexGuard<'_, Inner> {
     // 另一條執行緒在拿著鎖的時候出事的話，資料還是可以用：寧可繼續顧著交易程式，也不要整個程式跟著倒
-    shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    shared
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn own_folder() -> Option<PathBuf> {
@@ -130,7 +132,10 @@ fn background(app: AppHandle, shared: Shared, tick: Duration) {
             if let Err(error) = notify(&app, toast) {
                 // Windows 的通知發不出去：改寫進畫面的紀錄，同一個原因只寫一次
                 if notify_problem.as_deref() != Some(error.as_str()) {
-                    let text = format!("Windows 通知發不出去（{error}）。本來要通知：{}", toast.title);
+                    let text = format!(
+                        "Windows 通知發不出去（{error}）。本來要通知：{}",
+                        toast.title
+                    );
                     lock(&shared).shell.note(Kind::Warn, &text, unix_now());
                     notify_problem = Some(error);
                 }
@@ -164,7 +169,11 @@ fn stop_agent(state: State<'_, Shared>) {
 #[tauri::command]
 fn set_autostart(app: AppHandle, on: bool) -> Result<bool, String> {
     let manager = app.autolaunch();
-    let changed = if on { manager.enable() } else { manager.disable() };
+    let changed = if on {
+        manager.enable()
+    } else {
+        manager.disable()
+    };
     changed.map_err(|e| format!("改不了開機自動啟動：{e}"))?;
     manager
         .is_enabled()
@@ -214,9 +223,15 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_main(app),
             "site" => {
-                let url = lock(&app.state::<Shared>()).shell.settings().website_url.clone();
+                let url = lock(&app.state::<Shared>())
+                    .shell
+                    .settings()
+                    .website_url
+                    .clone();
                 if let Err(error) = open_with_explorer(&url) {
-                    lock(&app.state::<Shared>()).shell.note(Kind::Warn, &error, unix_now());
+                    lock(&app.state::<Shared>())
+                        .shell
+                        .note(Kind::Warn, &error, unix_now());
                 }
             }
             "quit" => {

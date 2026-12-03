@@ -17,10 +17,17 @@ fn same_name(proc_name: &str, exe_name: &str) -> bool {
 
 /// 清單裡每一個最上層的交易程式（通常只有一個；有兩個以上就是出事了）。照編號排。
 pub fn agent_roots(procs: &[ProcInfo], exe_name: &str) -> Vec<u32> {
-    let agents: Vec<&ProcInfo> = procs.iter().filter(|p| same_name(&p.name, exe_name)).collect();
+    let agents: Vec<&ProcInfo> = procs
+        .iter()
+        .filter(|p| same_name(&p.name, exe_name))
+        .collect();
     let mut roots: Vec<u32> = agents
         .iter()
-        .filter(|p| !agents.iter().any(|other| other.pid == p.parent && other.pid != p.pid))
+        .filter(|p| {
+            !agents
+                .iter()
+                .any(|other| other.pid == p.parent && other.pid != p.pid)
+        })
         .map(|p| p.pid)
         .collect();
     roots.sort_unstable();
@@ -29,7 +36,9 @@ pub fn agent_roots(procs: &[ProcInfo], exe_name: &str) -> Vec<u32> {
 
 /// 這個編號還在不在、而且還是那支程式（編號會被 Windows 拿去給別的程序用）。
 pub fn still_agent(procs: &[ProcInfo], pid: u32, exe_name: &str) -> bool {
-    procs.iter().any(|p| p.pid == pid && same_name(&p.name, exe_name))
+    procs
+        .iter()
+        .any(|p| p.pid == pid && same_name(&p.name, exe_name))
 }
 
 #[cfg(test)]
@@ -71,7 +80,12 @@ mod tests {
 
     #[test]
     fn test_ac5_two_separate_agents_are_both_reported() {
-        let procs = vec![p(10, 1, EXE), p(11, 10, EXE), p(20, 1, "TWQUANT-AGENT.EXE"), p(21, 20, EXE)];
+        let procs = vec![
+            p(10, 1, EXE),
+            p(11, 10, EXE),
+            p(20, 1, "TWQUANT-AGENT.EXE"),
+            p(21, 20, EXE),
+        ];
         assert_eq!(agent_roots(&procs, EXE), vec![10, 20]);
     }
 

@@ -38,7 +38,8 @@ pub fn event_text(event: &Event) -> String {
             format!("已經有一個交易程式在跑（程序編號 {pid}）：接手顯示，不再開第二個")
         }
         Event::Adopted { pid: None } => {
-            "今天的資料夾有人在更新（有一個交易程式在跑，但不是安裝的那一份）：不再開第二個".to_string()
+            "今天的資料夾有人在更新（有一個交易程式在跑，但不是安裝的那一份）：不再開第二個"
+                .to_string()
         }
         Event::Died {
             code,
@@ -70,9 +71,11 @@ pub fn for_event(event: &Event) -> Option<Toast> {
     match event {
         Event::Died { .. } => Some(toast("agent-died".into(), "交易程式自己結束了", body)),
         Event::SpawnFailed { .. } => Some(toast("agent-spawn".into(), "交易程式開不起來", body)),
-        Event::Blocked { reason } => {
-            Some(toast(format!("agent-blocked:{reason}"), "交易程式沒有在跑", body))
-        }
+        Event::Blocked { reason } => Some(toast(
+            format!("agent-blocked:{reason}"),
+            "交易程式沒有在跑",
+            body,
+        )),
         Event::StopForced { .. } | Event::StopProblem { .. } | Event::CannotStop => {
             Some(toast("agent-stop".into(), "關交易程式不順利", body))
         }
@@ -156,7 +159,8 @@ impl CheckWatch {
             }
         }
         // 這一輪沒出現的項目（例：設定檔修好了，那一項整個消失）也算變好
-        self.bad.retain(|id, _| checks.iter().any(|item| item.id == *id));
+        self.bad
+            .retain(|id, _| checks.iter().any(|item| item.id == *id));
         out
     }
 }
@@ -170,13 +174,18 @@ mod tests {
 
     #[test]
     fn test_ac10_only_warning_lines_raise_a_toast() {
-        let missed = parse("2026-11-30 20:22:02 [ticks] 20:22:01 ※ ⚠ 讀不到行情資料庫，沒辦法檢查今天有沒有漏錄");
+        let missed = parse(
+            "2026-11-30 20:22:02 [ticks] 20:22:01 ※ ⚠ 讀不到行情資料庫，沒辦法檢查今天有沒有漏錄",
+        );
         let toast = for_line(&missed).expect("有問題的漏錄檢查要通知");
         assert_eq!(toast.title, "行情可能漏錄");
         assert!(toast.body.starts_with("讀不到行情資料庫"));
 
         let died = parse("2026-11-29 00:55:58 00:55:58 run 自己結束了（結束碼 3221226091，活了 1 秒）：4 秒後重開。原因看 run.log");
-        assert_eq!(for_line(&died).unwrap().title, "交易程式裡有一支程序自己結束了");
+        assert_eq!(
+            for_line(&died).unwrap().title,
+            "交易程式裡有一支程序自己結束了"
+        );
 
         // 沒問題的檢查、成交、遠端操作、一般的話都不通知
         for quiet in [
@@ -199,7 +208,11 @@ mod tests {
         };
         let toast = for_event(&died).unwrap();
         assert_eq!(toast.title, "交易程式自己結束了");
-        assert!(toast.body.contains("3221226091") && toast.body.contains("4 秒後重開"), "{}", toast.body);
+        assert!(
+            toast.body.contains("3221226091") && toast.body.contains("4 秒後重開"),
+            "{}",
+            toast.body
+        );
         assert!(for_event(&Event::SpawnFailed {
             error: "拒絕存取".into(),
             retry_in_s: 2

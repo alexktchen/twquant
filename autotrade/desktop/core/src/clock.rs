@@ -138,15 +138,27 @@ mod tests {
     fn test_ac2_unix_seconds_become_taipei_date_and_weekday() {
         // 對照值用 Python 的 datetime（UTC+8）算出來
         let t = taipei(1_796_227_200);
-        assert_eq!((t.date().as_str(), t.hms().as_str(), t.weekday), ("2026-12-03", "00:00:00", 3));
+        assert_eq!(
+            (t.date().as_str(), t.hms().as_str(), t.weekday),
+            ("2026-12-03", "00:00:00", 3)
+        );
         let t = taipei(1_796_304_058);
-        assert_eq!((t.date().as_str(), t.hms().as_str()), ("2026-12-03", "21:20:58"));
+        assert_eq!(
+            (t.date().as_str(), t.hms().as_str()),
+            ("2026-12-03", "21:20:58")
+        );
         let t = taipei(1_709_222_399);
-        assert_eq!((t.date().as_str(), t.hms().as_str(), t.weekday), ("2024-02-29", "23:59:59", 3));
+        assert_eq!(
+            (t.date().as_str(), t.hms().as_str(), t.weekday),
+            ("2024-02-29", "23:59:59", 3)
+        );
         let t = taipei(951_840_000);
         assert_eq!((t.date().as_str(), t.weekday), ("2000-03-01", 2));
         let t = taipei(0);
-        assert_eq!((t.date().as_str(), t.hms().as_str()), ("1970-01-01", "08:00:00"));
+        assert_eq!(
+            (t.date().as_str(), t.hms().as_str()),
+            ("1970-01-01", "08:00:00")
+        );
     }
 
     #[test]

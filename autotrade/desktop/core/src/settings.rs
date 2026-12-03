@@ -90,7 +90,10 @@ impl Settings {
                 self.restart_wait_max_s, self.restart_wait_s
             ));
         }
-        for (name, value) in [("agent_exe", &self.agent_exe), ("launch_file", &self.launch_file)] {
+        for (name, value) in [
+            ("agent_exe", &self.agent_exe),
+            ("launch_file", &self.launch_file),
+        ] {
             if value.trim().is_empty() {
                 return Err(format!("設定 {name} 不能是空白"));
             }
@@ -129,7 +132,11 @@ pub fn read_launch(text: &str, file_dir: &Path) -> Result<Launch, String> {
         match table.get(key).and_then(toml::Value::as_str) {
             Some(value) if !value.trim().is_empty() => {
                 let path = PathBuf::from(value.trim());
-                Ok(if path.is_absolute() { path } else { file_dir.join(path) })
+                Ok(if path.is_absolute() {
+                    path
+                } else {
+                    file_dir.join(path)
+                })
             }
             _ => Err(format!("少了 {key}（要是一段文字）")),
         }
@@ -178,7 +185,10 @@ mod tests {
         assert_eq!(s.agent_exe, "twquant-agent.exe");
         assert_eq!((s.db_host.as_str(), s.db_port), ("127.0.0.1", 5433));
         // 跟 agent 顧自己那五支程序的數字一樣（configs/tmf_sim.toml [agent]）
-        assert_eq!((s.restart_wait_s, s.restart_wait_max_s, s.steady_s), (2, 60, 120));
+        assert_eq!(
+            (s.restart_wait_s, s.restart_wait_max_s, s.steady_s),
+            (2, 60, 120)
+        );
         assert!(s.autostart_default);
     }
 
@@ -234,10 +244,18 @@ mod tests {
     #[test]
     fn test_ac1_launch_file_problems_say_what_is_missing() {
         let dir = Path::new("x");
-        assert!(read_launch("config = \"a.toml\"\n", dir).unwrap_err().contains("dir"));
-        assert!(read_launch("dir = \"d\"\n", dir).unwrap_err().contains("config"));
-        assert!(read_launch("dir = 5\nconfig = \"a\"\n", dir).unwrap_err().contains("dir"));
-        assert!(read_launch("dir = [", dir).unwrap_err().contains("格式不對"));
+        assert!(read_launch("config = \"a.toml\"\n", dir)
+            .unwrap_err()
+            .contains("dir"));
+        assert!(read_launch("dir = \"d\"\n", dir)
+            .unwrap_err()
+            .contains("config"));
+        assert!(read_launch("dir = 5\nconfig = \"a\"\n", dir)
+            .unwrap_err()
+            .contains("dir"));
+        assert!(read_launch("dir = [", dir)
+            .unwrap_err()
+            .contains("格式不對"));
     }
 
     #[test]
@@ -245,10 +263,17 @@ mod tests {
         let text = "mode = \"sim\"\n[session]\nstart = \"08:45:00\"\nend = \"13:45:00\"\n";
         assert_eq!(
             read_session(text),
-            Ok(Session { start_s: 31_500, end_s: 49_500 })
+            Ok(Session {
+                start_s: 31_500,
+                end_s: 49_500
+            })
         );
-        assert!(read_session("mode = \"sim\"\n").unwrap_err().contains("[session]"));
-        assert!(read_session("[session]\nstart = \"08:45:00\"\n").unwrap_err().contains("end"));
+        assert!(read_session("mode = \"sim\"\n")
+            .unwrap_err()
+            .contains("[session]"));
+        assert!(read_session("[session]\nstart = \"08:45:00\"\n")
+            .unwrap_err()
+            .contains("end"));
         assert!(read_session("[session]\nstart = \"13:45\"\nend = \"08:45\"\n").is_err());
     }
 }

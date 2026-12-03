@@ -45,21 +45,6 @@ jobs:
         with:
           workspaces: autotrade/desktop
 
-      # 暫時的：第一次還沒有 Cargo.lock，產生一份存下來，commit 進 repo 之後這一段就拿掉
-      - name: 還沒有 Cargo.lock 就先產生
-        id: lock
-        shell: bash
-        run: |
-          if [ ! -f Cargo.lock ]; then
-            cargo generate-lockfile
-            echo "made=1" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: actions/upload-artifact@v4
-        if: steps.lock.outputs.made == '1'
-        with:
-          name: cargo-lock
-          path: autotrade/desktop/Cargo.lock
-
       # 每一步都跑完再一起判定，一次就看得到全部的問題
       - name: 格式（cargo fmt）
         id: fmt

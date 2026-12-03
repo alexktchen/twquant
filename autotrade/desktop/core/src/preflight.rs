@@ -39,8 +39,12 @@ pub enum Market {
     /// 讀不到開收盤時間
     Unknown,
     Weekend,
-    BeforeOpen { opens_in_s: u32 },
-    Open { since_open_s: u32 },
+    BeforeOpen {
+        opens_in_s: u32,
+    },
+    Open {
+        since_open_s: u32,
+    },
     Closed,
 }
 
@@ -179,7 +183,12 @@ pub fn checks(facts: &Facts, ticks_stale_s: i64) -> Vec<Check> {
         ));
     }
     out.push(if facts.exe_found {
-        check("agent", Level::Ok, "交易程式", format!("已安裝（{}）。", facts.exe_path))
+        check(
+            "agent",
+            Level::Ok,
+            "交易程式",
+            format!("已安裝（{}）。", facts.exe_path),
+        )
     } else {
         check(
             "agent",
@@ -192,7 +201,12 @@ pub fn checks(facts: &Facts, ticks_stale_s: i64) -> Vec<Check> {
         )
     });
     out.push(match &facts.launch_error {
-        None => check("launch", Level::Ok, "啟動設定檔", format!("讀得到（{}）。", facts.launch_path)),
+        None => check(
+            "launch",
+            Level::Ok,
+            "啟動設定檔",
+            format!("讀得到（{}）。", facts.launch_path),
+        ),
         Some(error) => check(
             "launch",
             Level::Bad,
@@ -295,7 +309,11 @@ pub(crate) mod tests {
     }
 
     fn level_of(checks: &[Check], id: &str) -> Level {
-        checks.iter().find(|c| c.id == id).unwrap_or_else(|| panic!("沒有 {id}")).level
+        checks
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap_or_else(|| panic!("沒有 {id}"))
+            .level
     }
 
     fn detail_of(checks: &[Check], id: &str) -> String {
@@ -306,12 +324,26 @@ pub(crate) mod tests {
     fn test_ac8_market_phase_follows_taipei_clock_and_session() {
         let at = |second: i64| taipei(THURSDAY + second);
         assert_eq!(market(&at(0), None), Market::Unknown);
-        assert_eq!(market(&at(31_500 - 60), Some(&SESSION)), Market::BeforeOpen { opens_in_s: 60 });
-        assert_eq!(market(&at(31_500), Some(&SESSION)), Market::Open { since_open_s: 0 });
-        assert_eq!(market(&at(49_500), Some(&SESSION)), Market::Open { since_open_s: 18_000 });
+        assert_eq!(
+            market(&at(31_500 - 60), Some(&SESSION)),
+            Market::BeforeOpen { opens_in_s: 60 }
+        );
+        assert_eq!(
+            market(&at(31_500), Some(&SESSION)),
+            Market::Open { since_open_s: 0 }
+        );
+        assert_eq!(
+            market(&at(49_500), Some(&SESSION)),
+            Market::Open {
+                since_open_s: 18_000
+            }
+        );
         assert_eq!(market(&at(49_501), Some(&SESSION)), Market::Closed);
         // 兩天後是星期六
-        assert_eq!(market(&taipei(THURSDAY + 2 * 86_400 + 36_000), Some(&SESSION)), Market::Weekend);
+        assert_eq!(
+            market(&taipei(THURSDAY + 2 * 86_400 + 36_000), Some(&SESSION)),
+            Market::Weekend
+        );
     }
 
     #[test]
@@ -319,7 +351,10 @@ pub(crate) mod tests {
         let all = checks(&good(), 90);
         assert!(all.iter().all(|c| c.level == Level::Ok), "{all:?}");
         let ids: Vec<&str> = all.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(ids, vec!["agent", "launch", "data", "db", "recorder", "autostart"]);
+        assert_eq!(
+            ids,
+            vec!["agent", "launch", "data", "db", "recorder", "autostart"]
+        );
     }
 
     #[test]
@@ -331,7 +366,10 @@ pub(crate) mod tests {
         let all = checks(&facts, 90);
         assert_eq!(level_of(&all, "db"), Level::Bad);
         let detail = detail_of(&all, "db");
-        assert!(detail.contains("Docker") && detail.contains("不會自己去開"), "{detail}");
+        assert!(
+            detail.contains("Docker") && detail.contains("不會自己去開"),
+            "{detail}"
+        );
         assert!(detail.contains("127.0.0.1:5433"), "{detail}");
     }
 
@@ -388,7 +426,10 @@ pub(crate) mod tests {
         let all = checks(&before, 90);
         assert_eq!(level_of(&all, "recorder"), Level::Info);
         let detail = detail_of(&all, "recorder");
-        assert!(detail.contains("08:45") && detail.contains("30 分鐘"), "{detail}");
+        assert!(
+            detail.contains("08:45") && detail.contains("30 分鐘"),
+            "{detail}"
+        );
 
         let weekend = Facts {
             market: Market::Weekend,
@@ -402,7 +443,10 @@ pub(crate) mod tests {
             ticks_age_s: None,
             ..good()
         };
-        assert_eq!(level_of(&checks(&closed_empty, 90), "recorder"), Level::Warn);
+        assert_eq!(
+            level_of(&checks(&closed_empty, 90), "recorder"),
+            Level::Warn
+        );
         let closed = Facts {
             market: Market::Closed,
             ticks_age_s: Some(30_000),
