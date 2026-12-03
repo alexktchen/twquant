@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from enum import Enum
 from zoneinfo import ZoneInfo
 
@@ -15,6 +15,26 @@ def require_taipei(ts: datetime, what: str) -> datetime:
     if ts.tzinfo is None or ts.utcoffset() is None:
         raise ValueError(f"{what} 是沒有時區的時間：{ts!r}（一律要 tz-aware Asia/Taipei）")
     return ts.astimezone(TAIPEI)
+
+
+MONTH_CODE = "ABCDEFGHIJKL"  # 期貨月份代碼：A＝1 月 … L＝12 月（富邦、元大都用這一套）
+
+
+def third_wednesday(year: int, month: int) -> date:
+    """那個月的第三個星期三（台指期的結算日）。"""
+    first = date(year, month, 1)
+    return first + timedelta(days=(2 - first.weekday()) % 7 + 14)
+
+
+def front_month_code(product: str, day: date) -> str:
+    """那一天近月合約的代碼：商品＋月份字母＋西元年末一碼，例：TMF、2026-11-13 → TMFK6。
+
+    結算日（第三個星期三）當天起改用下個月——結算日近月 13:30 就收。
+    """
+    year, month = day.year, day.month
+    if day >= third_wednesday(year, month):
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    return f"{product}{MONTH_CODE[month - 1]}{year % 10}"
 
 
 class Side(Enum):
