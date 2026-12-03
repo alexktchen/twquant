@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::clock::parse_hms;
+use crate::product::Product;
 
 /// 編進程式裡的預設值（repo 裡的 `desktop/defaults.toml`）。
 pub const DEFAULTS_TOML: &str = include_str!("../../defaults.toml");
@@ -38,6 +39,13 @@ pub struct Settings {
     pub toast_repeat_s: i64,
     pub autostart_default: bool,
     pub website_url: String,
+    pub product_default: String,
+    pub micro_symbol: String,
+    pub mini_symbol: String,
+    pub mini_point_value: f64,
+    pub mini_commission_twd: f64,
+    pub mini_launch_file: String,
+    pub mini_config_file: String,
 }
 
 impl Settings {
@@ -93,10 +101,25 @@ impl Settings {
         for (name, value) in [
             ("agent_exe", &self.agent_exe),
             ("launch_file", &self.launch_file),
+            ("micro_symbol", &self.micro_symbol),
+            ("mini_symbol", &self.mini_symbol),
+            ("mini_launch_file", &self.mini_launch_file),
+            ("mini_config_file", &self.mini_config_file),
         ] {
             if value.trim().is_empty() {
                 return Err(format!("設定 {name} 不能是空白"));
             }
+        }
+        Product::from_label(&self.product_default)
+            .map_err(|e| format!("設定 product_default：{e}"))?;
+        if self.mini_point_value <= 0.0 || self.mini_commission_twd < 0.0 {
+            return Err(format!(
+                "設定 mini_point_value（{}）要大於 0、mini_commission_twd（{}）不能是負的",
+                self.mini_point_value, self.mini_commission_twd
+            ));
+        }
+        if self.mini_launch_file == self.launch_file {
+            return Err("設定 mini_launch_file 不能跟 launch_file 同名（會蓋掉使用者的啟動設定檔）".to_string());
         }
         Ok(())
     }
@@ -213,6 +236,12 @@ mod tests {
         let err = Settings::load(Some("restart_wait_max_s = 1\n")).unwrap_err();
         assert!(err.contains("restart_wait_max_s"), "{err}");
         assert!(Settings::load(Some("not toml at all [")).is_err());
+        let err = Settings::load(Some("product_default = \"大台\"\n")).unwrap_err();
+        assert!(err.contains("product_default"), "{err}");
+        let err = Settings::load(Some("mini_point_value = 0.0\n")).unwrap_err();
+        assert!(err.contains("mini_point_value"), "{err}");
+        let err = Settings::load(Some("mini_launch_file = \"launch.toml\"\n")).unwrap_err();
+        assert!(err.contains("mini_launch_file"), "{err}");
     }
 
     #[test]

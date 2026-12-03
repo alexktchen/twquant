@@ -165,11 +165,12 @@ fn test_ac13_the_screen_has_no_remote_scripts_and_only_calls_known_commands() {
         "畫面不能載入外面的東西"
     );
     let script = fs::read_to_string(root.join("ui").join("app.js")).expect("ui/app.js");
-    // 畫面能叫的指令就這六個；多一個就要先改規格
+    // 畫面能叫的指令就這七個；多一個就要先改規格（set_product 是 AC15：選微台或小台）
     let allowed = [
         "get_snapshot",
         "start_agent",
         "stop_agent",
+        "set_product",
         "set_autostart",
         "open_place",
         "quit_app",
@@ -238,6 +239,10 @@ fn test_ac4_file_names_and_marks_match_the_python_side_word_for_word() {
             format!("WATCHDOG_DIR = \"{}\"", names::WATCHDOG_DIR),
         ),
         ("cli.py", format!("\"{}\", help=", names::LAUNCH_COMMAND)),
+        (
+            "cli.py",
+            format!("\"{}\", type=Path", names::LAUNCH_FILE_FLAG),
+        ),
         ("tickrelay.py", names::WARN_MARK.to_string()),
         ("agent.py", names::TROUBLE_MARKS[0].to_string()),
         ("agent.py", names::TROUBLE_MARKS[1].to_string()),

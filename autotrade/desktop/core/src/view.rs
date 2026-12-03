@@ -13,6 +13,7 @@ use crate::clock::{age_text, span_text, unix_of};
 use crate::logtail::Line;
 use crate::names::{HEARTBEAT_NAME, INBOX_NAME, STATUS_NAME, WATCHDOG_DIR};
 use crate::preflight::Check;
+use crate::product::Product;
 use crate::settings::{read_launch, read_session, Launch, Session, Settings};
 use crate::status::{day_view, DayView, Lamp, Tone};
 use crate::supervise::Phase;
@@ -300,6 +301,10 @@ pub struct Snapshot {
     pub autostart: Option<bool>,
     pub data_dir: String,
     pub website_url: String,
+    /// 現在選的交易商品（AC15）
+    pub product: Product,
+    /// 同上，畫面上的名字（微台／小台）
+    pub product_label: String,
     pub version: String,
 }
 
