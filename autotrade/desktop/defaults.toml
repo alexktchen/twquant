@@ -1,0 +1,43 @@
+# twquant 交易程式（桌面程式，SPEC A-025）的預設值。秒數、埠、行數都在這裡，程式裡不寫死。
+# 要改其中幾項：在 %APPDATA%\twquant-desktop\settings.toml 只寫要改的那幾行（寫了這裡沒有的項目會被拒絕）。
+# 數字是 AI 先填的，可以改。
+
+# 交易程式（A-023 的安裝檔裝出來的那一份）在哪
+agent_dir = ""                              # 空白＝%LOCALAPPDATA% 底下的 agent_dir_under_local_appdata
+agent_dir_under_local_appdata = "Programs/twquant-agent"
+agent_exe = "twquant-agent.exe"
+launch_file = "launch.toml"                 # 在 agent_dir 裡；只讀它的 dir 與 config 兩項
+
+# 顧著交易程式（數字跟 agent 顧它自己那五支程序用的一樣）
+tick_ms = 1000                              # 多久看一輪
+restart_wait_s = 2                          # 交易程式自己結束了，等幾秒重開（之後每次加倍）
+restart_wait_max_s = 60                     # 重開的間隔最長到幾秒
+steady_s = 120                              # 活過這麼久，重開的間隔就從頭算
+stop_grace_s = 15                           # 按「關掉」之後等它自己收尾這麼久，還在就強制結束（agent 收自己的程序最多等 10 秒）
+
+# 判斷「已經有一個交易程式在跑」與心跳
+activity_fresh_s = 30                       # 今天資料夾裡的心跳檔、指令檔這麼久內更新過＝有人在跑（半夜換日會空幾秒，所以不能太短）
+heartbeat_stale_s = 60                      # 交易程式的心跳超過這麼久沒更新，畫面就亮黃燈（跟網站、看門程式同一個數字）
+
+# 開機前檢查
+check_every_s = 5                           # 多久重新檢查一次
+db_host = "127.0.0.1"                       # 本機資料庫（Docker 裡的 PostgreSQL）；只看埠通不通，不登入
+db_port = 5433
+db_timeout_ms = 800
+ticks_stale_s = 90                          # 盤中行情檔這麼久沒變大就算停住（跟看門程式的 tick_stale_s 一樣）
+status_bad_reads = 3                        # 狀態檔連續這麼多次讀不懂才講（交易程式正在換檔的那一瞬間會讀不到，不算）
+
+# 紀錄
+log_first_read_bytes = 262144               # 剛打開時只讀 agent.log 最後這麼多
+log_keep_lines = 400                        # 畫面上最多留幾行
+record_keep_lines = 6                       # 「漏錄檢查」那一區最多列今天的幾行
+console_tail_lines = 12                     # 交易程式開不起來時，列它最後印的幾行
+
+# Windows 通知
+toast_repeat_s = 600                        # 同一則通知這麼久內不重複
+
+# 開機自動啟動：第一次執行要不要自己打開（之後照使用者在畫面上選的）
+autostart_default = true
+
+# 「打開交易網站」開哪裡（下單、開始／停止自動交易、緊急停止都在那裡）
+website_url = "https://twquant-autotrade.pages.dev"
