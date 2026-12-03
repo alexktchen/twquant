@@ -20,9 +20,9 @@ from typing import Any, Protocol
 
 from autotrade.feed.recorded import HEADER
 from autotrade.jobs import HEADLINE
-from autotrade.model import TAIPEI
+from autotrade.model import TAIPEI, front_month_code
+from autotrade.model import third_wednesday as third_wednesday  # 舊的匯入位置還在用
 
-MONTH_CODE = "ABCDEFGHIJKL"  # 富邦的月份代碼：A＝1 月 … L＝12 月
 # ctid：同一個時間有好幾筆時，照寫進資料庫的先後排，每次查到的順序才會一樣
 TICKS_SQL = (
     "SELECT to_char(t AT TIME ZONE 'Asia/Taipei', 'YYYY-MM-DD\"T\"HH24:MI:SS.US') || '+08:00', "
@@ -36,21 +36,9 @@ class TickDbError(RuntimeError):
     """讀不到資料庫裡的逐筆（連不上、逾時、查詢失敗）。"""
 
 
-def third_wednesday(year: int, month: int) -> date:
-    """那個月的第三個星期三（台指期的結算日）。"""
-    first = date(year, month, 1)
-    return first + timedelta(days=(2 - first.weekday()) % 7 + 14)
-
-
 def fubon_symbol(product: str, day: date) -> str:
-    """那一天主力月份的富邦代碼，例：TMF、2026-11-13 → TMFK6。
-
-    跟錄製程式同一個規則：結算日（第三個星期三）當天起改用下個月——結算日近月 13:30 就收。
-    """
-    year, month = day.year, day.month
-    if day >= third_wednesday(year, month):
-        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
-    return f"{product}{MONTH_CODE[month - 1]}{year % 10}"
+    """那一天主力月份的富邦代碼，例：TMF、2026-11-13 → TMFK6（跟錄製程式同一個規則，見 front_month_code）。"""
+    return front_month_code(product, day)
 
 
 class TickDb(Protocol):
