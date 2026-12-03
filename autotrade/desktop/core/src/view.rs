@@ -204,21 +204,18 @@ pub fn agent_view(phase: &Phase, now: i64) -> AgentView {
             true,
         ),
         Phase::Running { pid, since, ours } => {
-            let whose = if *ours {
-                ""
+            let span = span_text(now - since);
+            let detail = if *ours {
+                format!("已經跑了 {span}")
             } else {
-                "（不是這個程式開的，接手顯示）"
+                format!("不是這個程式開的，接手顯示（{span}前發現它在跑）")
             };
             AgentView {
                 pid: *pid,
                 ours: *ours,
                 ..view(
                     "running",
-                    Lamp::new(
-                        Tone::Ok,
-                        "在跑",
-                        &format!("已經跑了{}{whose}", span_text(now - since)),
-                    ),
+                    Lamp::new(Tone::Ok, "在跑", &detail),
                     false,
                     pid.is_some(),
                 )

@@ -201,18 +201,8 @@ impl Shell {
         let data_dir: Option<PathBuf> = self.located.data_dir().map(Path::to_path_buf);
         let day_dir = data_dir.as_ref().map(|dir| dir.join(&today));
 
-        // 顧著交易程式
-        let activity = data_dir
-            .as_ref()
-            .and_then(|dir| activity_age_s(dir, &[today.as_str(), yesterday.as_str()], now));
-        let seen = Seen {
-            ready: self.located.ready(),
-            activity_fresh: activity.is_some_and(|age| age <= self.settings.activity_fresh_s),
-        };
-        let events = self.supervisor.tick(host, &seen, now);
-        let mut toasts = self.record(&events, now);
-
-        // 跟著 agent.log
+        // 跟著 agent.log（先讀它：這個程式自己講的話才會排在剛讀進來的舊紀錄後面）
+        let mut toasts = Vec::new();
         if let Some(dir) = &data_dir {
             match self
                 .tail
@@ -237,6 +227,17 @@ impl Shell {
                 }
             }
         }
+
+        // 顧著交易程式
+        let activity = data_dir
+            .as_ref()
+            .and_then(|dir| activity_age_s(dir, &[today.as_str(), yesterday.as_str()], now));
+        let seen = Seen {
+            ready: self.located.ready(),
+            activity_fresh: activity.is_some_and(|age| age <= self.settings.activity_fresh_s),
+        };
+        let events = self.supervisor.tick(host, &seen, now);
+        toasts.extend(self.record(&events, now));
 
         // 今天的狀態、心跳
         let agent = agent_view(self.supervisor.phase(), now);
