@@ -5,6 +5,7 @@ import test from 'node:test'
 import { envelope } from '../functions/_lib/autotrade.ts'
 import { ACCOUNT_DDL } from '../functions/_lib/autotrade_account.ts'
 import { ACCOUNT_STALE_S, accountLamp, type AccountSnap } from '../src/autotrade.ts'
+import { amount } from '../src/helpers.ts'
 
 const snap: AccountSnap = {
   schema: 1,
@@ -39,4 +40,10 @@ test('AC6 燈：沒資料＝灰、太舊或沒查到＝黃、其他＝綠', () =
 test('AC6 表的定義跟交易系統那邊一字不差', () => {
   const py = readFileSync(new URL('../../src/autotrade/account.py', import.meta.url), 'utf8').replace(/"\s*\n\s*"/g, '')
   for (const statement of ACCOUNT_DDL) assert.ok(py.includes(`"${statement}"`), statement)
+})
+
+test('AC6 餘額不帶正號（不是損益）', () => {
+  assert.equal(amount(40000), '40,000 元')
+  assert.equal(amount(0), '0 元')
+  assert.equal(amount(-1234.4), '-1,234 元')
 })
