@@ -371,7 +371,7 @@ twquant 交易程式（桌面程式，Rust）        ← 這一項
 ```
 
 **不能做的事（硬性）**：不下單、不改單、不刪單；沒有「開始／停止自動交易」「緊急停止」「平倉」「暫停」；不連資料庫、不讀 `.env`；真單模式沒有入口。
-那些都留在網站。它只做一件會影響交易的事：把交易程式這支程序開起來或關掉。
+那些都留在網站。它只做兩件會影響交易的事：把交易程式這支程序開起來或關掉；選交易商品是微台還是小台（AC15，D-234 放寬）。
 
 ```
 desktop/
@@ -417,6 +417,10 @@ desktop/
 - **AC13 守門測試**：`desktop/` 的原始碼與畫面裡不出現交易指令（`arm`、`standby`、`flatten`、訊息表與指令表的名字）、
   不依賴資料庫或 HTTP 的套件、不讀 `.env`。機器擋，不靠審查。
 - **AC14 安裝程式**：Tauri 的 NSIS 安裝程式，只裝給目前的使用者、不用系統管理員權限、繁體中文。不含交易程式本身（那是 A-023 的安裝檔）。
+- **AC15 交易商品**（D-234，2026-12-03 使用者：「app 上面還要可以設定小台、微台，預設是微台」）：「設定與捷徑」有微台／小台兩個選項，「交易程式」那一區寫現在是哪一個。還沒選過＝`product_default`（微台）；選的結果記在 `%APPDATA%\twquant-desktop\product.toml`，讀不懂就不開交易程式、請使用者重選。
+  微台＝照 `launch.toml` 原樣開（`twquant-agent.exe launch`，跟以前一模一樣）。
+  小台＝每次開之前，由 `launch.toml` 指到的交易設定檔產生 `mini_config_file`（放在它旁邊）：只換 `[contract]` 的 `symbol`、`point_value`、`commission_twd`（`mini_*` 那幾項）與 `[notify]` 的 `name`，其他原樣照抄；原本的商品不是 `micro_symbol` 就不換、講原因。再產生 `mini_launch_file`（放在 `launch.toml` 旁邊，只把 `config` 換成上面那一份），用 `launch --file <它>` 開。使用者的兩個原檔一個字都不動。
+  交易程式在跑時換商品：先在視窗確認，再照 AC7 請它收尾，收完照新的開（不用等重開的間隔）；沒在跑就只記著。只靠心跳檔發現的那一種關不了，下次開才換。畫面能叫的指令因此變成七個（多 `set_product`），守門測試的清單跟著改。
 
 **閘門**（在 `desktop/` 底下，Windows）：`cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test -p shell-core`。
 GitHub Actions `autotrade-desktop`（`windows-latest`）每次推送會跑這三樣並做出安裝程式，掛在那次執行的 Artifacts。
@@ -516,6 +520,7 @@ Windows 服務「twquant 交易 agent」（開機就在；顧著下面幾支，�
 - **A-023 的 Python 版（2026-11-16 先做的一部分；使用者：「我有地端的安裝檔嗎」「做安裝檔」，同日說 Rust 先不要裝）**：`packaging/`。
   `build.py` 用 PyInstaller 把 autotrade 包成 `twquant-agent.exe`（資料夾模式），`--installer` 再做成單一個安裝程式 `twquant-agent-setup.exe`（`installer.py`）。
   只裝給目前的使用者、不用系統管理員權限：程式放 `%LOCALAPPDATA%\Programs\twquant-agent`、開始功能表與桌面各一個捷徑、「新增或移除程式」可以解除安裝。
+  **2026-12-03 起不建捷徑**（使用者：「把舊的黑色視窗捷徑拿掉」「安裝檔也改掉，不要再建舊捷徑」）：agent 改由桌面程式（A-025）開；安裝或更新時把以前建的「twquant 交易 agent」捷徑拿掉（開始功能表、桌面、OneDrive 桌面），`--no-shortcuts` 這個選項也拿掉了。測試 `tests/test_a023_installer_shortcuts.py`。
   捷徑跑的是新指令 `launch`：照程式旁邊的 `launch.toml`（`agent` 那一行的參數寫成檔，範例 `packaging/launch.example.toml`）開常駐的 agent。
   重裝不蓋掉已經有的 `launch.toml` 與 `configs/`。打包後子程序用 exe 自己開（`AgentSetup.frozen`）。
   **驗過的**：exe 重播 2026-11-16 的結果跟沒打包時一樣（2 筆、−1,578 元）、讀得到本機資料庫；在測試資料夾安裝、重裝（設定沒被蓋）、執行、解除安裝（資料夾刪乾淨）。
