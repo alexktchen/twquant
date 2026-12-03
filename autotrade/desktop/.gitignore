@@ -1,0 +1,4 @@
+# Rust 編出來的東西、Tauri 自己產生的結構描述、npm 的套件
+/target/
+/src-tauri/gen/
+/node_modules/
