@@ -635,7 +635,8 @@ def run_launch(file: Path | None) -> int:
         env_file if isinstance(env_file, Path) else None,
         port if isinstance(port, int) else None,
         None if args.get("notify") is None else str(args["notify"]),
-        quote_exe=quote_exe if isinstance(quote_exe, Path) else None,
+        # 元大行情（A-008）：啟動設定檔有寫才帶
+        **({"quote_exe": quote_exe} if isinstance(quote_exe, Path) else {}),
     )
 
 

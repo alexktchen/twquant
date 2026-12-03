@@ -422,6 +422,7 @@ desktop/
   微台＝照 `launch.toml` 原樣開（`twquant-agent.exe launch`，跟以前一模一樣）。
   小台＝每次開之前，由 `launch.toml` 指到的交易設定檔產生 `mini_config_file`（放在它旁邊）：只換 `[contract]` 的 `symbol`、`point_value`、`commission_twd`（`mini_*` 那幾項）與 `[notify]` 的 `name`，其他原樣照抄；原本的商品不是 `micro_symbol` 就不換、講原因。再產生 `mini_launch_file`（放在 `launch.toml` 旁邊，只把 `config` 換成上面那一份），用 `launch --file <它>` 開。使用者的兩個原檔一個字都不動。
   交易程式在跑時換商品：先在視窗確認，再照 AC7 請它收尾，收完照新的開（不用等重開的間隔）；沒在跑就只記著。只靠心跳檔發現的那一種關不了，下次開才換。畫面能叫的指令因此變成七個（多 `set_product`），守門測試的清單跟著改。
+- **AC16 每日虧損上限**（D-237，2026-12-04 使用者：「每日虧損上限 給介面我來輸入，預設 5000」）：「設定與捷徑」有一個輸入框與「儲存」，寫進交易設定檔 `[risk] daily_loss_limit_twd`（只改那一行，其他字與註解不動；只有註解掉的佔位行就換成真的；都沒有就接在 `[risk]` 下面；改完讀回來對得上才寫，`core/src/loss_limit.rs`）。沒設的時候框裡先填 `loss_limit_default_twd`（5,000），按了才寫；上限 `loss_limit_max_twd`（防打錯）。交易程式在跑就先問、再收尾照新的重開。畫面能叫的指令多一個 `set_loss_limit`（守門測試的清單同步加）。
 
 **閘門**（在 `desktop/` 底下，Windows）：`cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test -p shell-core`。
 GitHub Actions `autotrade-desktop`（`windows-latest`）每次推送會跑這三樣並做出安裝程式，掛在那次執行的 Artifacts。
@@ -950,7 +951,9 @@ python tools/run.py admin --config-dir configs --data-dir D:/t/autotrade --recor
 
 - **AC6 接進 agent**（2026-12-04）：`launch.toml` 的 `quote_exe` 指到 32 位元的行情程式（安裝檔裡的 `quote	wquant-quote.exe`；開發時可以給 32 位元的 `python.exe`），而且設定檔有 `[yuanta_quote]` 時，agent 每天多開一支 `quote`，寫到當天資料夾的 `ticks_yuanta.csv`（模擬照舊讀富邦的 `ticks.csv`）。兩盤之間它不結束，等到下一盤開始再連；出事丟例外，由 agent 重開。打包：`packaging/build.py --quote-python <32 位元、裝了 pyinstaller 與 comtypes 的 python.exe>`。2026-12-04 00:12 裝在使用者電腦上，agent 開出來十幾秒寫了 282 筆，元件的記錄檔全是空的。
 
-**還沒做**：交易程式改讀元大的行情檔（真單才用；模擬照舊用富邦）、跟富邦同一天的行情比對、日盤實測。
+- **AC7 交易程式改看元大行情**（2026-12-04 使用者：「交易程式改看元大行情」）：`quote_exe` 有設的話，交易程式與看門程式讀 `ticks_yuanta.csv`；富邦行情中繼照錄 `ticks.csv`（漏錄檢查、研究、對照）。元大行情斷了，看門程式會照行情停住處理（停手、平倉、通知）。
+
+**還沒做**：跟富邦同一天的行情比對、日盤實測。
 
 ### A-026 元大帳戶的餘額（D-235）
 
@@ -1027,10 +1030,18 @@ D-222 的約定「測試環境沒通之前不寫對正式帳戶送單的程式�
 **怎麼跑（使用者自己跑；日盤、agent 在錄行情的時候）**：在 repo 外的資料夾，用裝了 comtypes 的 Python：
 `python -m autotrade yuanta-verify --config <設定檔> --env-file <.env> --agent-dir <agent 的資料夾> --log <紀錄檔>`。
 
-**第二段之二（還沒做，等驗證的結果）**：自動交易真的送單——`position`／`open_order_ids`／`resync` 用元大的查詢回答、
-連線事件接 `Engine.on_disconnect`／`on_reconnect`，以及 A-010 最後那一串「接元大時必須做到」。
-會成交的那一步（買 1 口再平掉，才驗得到成交回報的口數是單筆還是累計）要不要做由使用者決定。
-真單還另外缺元大的即時行情（A-008）與真單專用的設定檔。
+**第二段之二（2026-12-04 寫好、還關著）**（使用者：「繼續寫自動送單」；`broker/yuanta_live.py`、`tests/test_a009_yuanta_live.py`）：
+`YuantaBroker` 照引擎的券商介面真的送單——
+
+- **AC6 送單**：引擎的委託 → `SendOrderF`；回傳的流水號記進回報簿；元大當下就拒絕的，下一筆行情時回報「被拒」；回傳值讀不懂就 raise（不猜有沒有送出去）。
+- **AC6 回報**：每一筆行情進來先處理一輪視窗訊息（`pump_messages` 改成就算等 0 秒也先處理一輪），新到的委託回報、成交回報交給回報簿轉成收到／成交／取消／被拒；
+  全部成交（狀態 06）把委託標成結束。
+- **AC6 刪單**：還沒拿到委託書號就先記著，回報一帶書號就送；不是我們送的委託用 `yuanta:<委託書號>` 認，也刪得掉。
+- **AC6 查詢**：部位＝未平倉查詢的總口數（只做多，所以總口數就是部位）；還掛著的單＝委託查詢（可刪減）；
+  重連補回報＝把今天的委託查詢逐筆餵回回報簿（同一件事只回一次）。成交查詢還沒接：斷線期間漏掉的成交由引擎重連後的部位對帳抓（對不上就停手、平倉）。
+- **還關著**：沒有任何地方建立它；`[yuanta] dry_run = false` 照舊拒絕啟動，agent 也還只准跑模擬。
+  打開之前要：使用者跑 `yuanta-verify` 核對回傳碼與回報格式、交易程式改讀元大行情（`ticks_yuanta.csv`）、把它接進交易程式（含連線斷掉時叫引擎的 `on_disconnect`／`on_reconnect`）、
+  真單專用的設定檔（每日虧損上限金額由使用者定）、A-010 最後那一串「接元大時必須做到」逐條過。
 
 ### A-010 期貨商對程式交易的六項要求（D-223）
 

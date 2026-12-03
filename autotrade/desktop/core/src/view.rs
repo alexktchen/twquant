@@ -308,6 +308,12 @@ pub struct Snapshot {
     pub product: Product,
     /// 同上，畫面上的名字（微台／小台）
     pub product_label: String,
+    /// 交易設定檔裡的每日虧損上限（元，AC16）；沒設是 None
+    pub loss_limit: Option<f64>,
+    /// 沒設的時候輸入框先填的數字
+    pub loss_limit_default: i64,
+    /// 讀不到交易設定檔時的原因
+    pub loss_limit_error: Option<String>,
     pub version: String,
 }
 

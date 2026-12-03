@@ -44,6 +44,9 @@ autostart_default = true
 website_url = "https://twquant-autotrade.pages.dev"
 
 # 交易商品（AC15）：畫面上選微台或小台，選的結果記在 %APPDATA%\twquant-desktop\product.toml
+# 每日虧損上限（AC16）：畫面上輸入，寫進交易設定檔 [risk] 的 daily_loss_limit_twd
+loss_limit_default_twd = 5000                # 交易設定檔還沒設的時候，輸入框先填這個（使用者 2026-12-04 定的）
+loss_limit_max_twd = 200000                  # 輸入的上限（防打錯多一個 0）
 product_default = "微台"                    # 還沒選過的時候用哪一個
 # 選小台時：照交易設定檔（微台那一份）產生一份小台版，只換下面這幾項，其他原樣照抄
 micro_symbol = "TMF"                        # 交易設定檔原本的商品；不是這個就不換（不知道怎麼換才對）

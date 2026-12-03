@@ -1,4 +1,4 @@
-# 微台（TMF）模擬用設定。真單另開一份，mode = "live" 且一定要設 daily_loss_limit_twd。
+# 微台（TMF）模擬用設定。真單另開一份，mode = "live"；daily_loss_limit_twd 一定要設（預設 5,000 元）。
 mode = "sim"
 
 [contract]
@@ -17,7 +17,7 @@ entry_end = "13:00:00"   # 原版 13:00 清倉，之後不進場
 max_quote_age_s = 5.0
 force_flat_time = "13:30:00"  # 原版 13:00 自己清倉；這是系統的最後防線
 order_timeout_s = 10.0
-# daily_loss_limit_twd = 待使用者決定（D-222）；模擬可不設，真單沒設會拒絕啟動
+daily_loss_limit_twd = 5000.0   # 每日虧損上限（元）：使用者 2026-12-04 定的預設（D-237），在桌面程式上可以改
 # 期貨商對程式交易的要求（SPEC A-010、D-223）。真單四項都要設，沒設會拒絕啟動。
 max_orders_per_minute = 10           # 一分鐘內最多送幾筆委託（含平倉）；到了就暫停送單、要人工解除。數字是 AI 先填的
 max_consecutive_broker_rejects = 3   # 連續被券商拒絕幾筆就暫停送單、要人工解除。數字是 AI 先填的

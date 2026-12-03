@@ -317,7 +317,14 @@ def test_ac6_the_agent_runs_the_32_bit_program_into_its_own_tick_file(tmp_path: 
     assert quote_child.args[quote_child.args.index("--out") + 1] == str(
         plan.folder / YUANTA_TICKS_NAME
     )
-    assert YUANTA_TICKS_NAME != "ticks.csv"  # 模擬照舊讀富邦的
+    # 交易程式與看門程式改看元大的逐筆（使用者 2026-12-04：「交易程式改看元大行情」）；富邦的照錄
+    for name in ("run", "watchdog"):
+        child = next(c for c in plan.children if c.name == name)
+        assert child.args[child.args.index("--ticks-file") + 1] == str(
+            plan.folder / YUANTA_TICKS_NAME
+        )
+    fubon = next(c for c in plan.children if c.name == "ticks")
+    assert fubon.args[fubon.args.index("--out") + 1] == str(plan.folder / "ticks.csv")
     python = tmp_path / "python.exe"
     dev = day_plan(
         AgentSetup("py", CONFIG_PATH, tmp_path, "none", "sim", "DSN", "TICKS", quote_exe=python),
@@ -334,6 +341,10 @@ def test_ac6_the_agent_runs_the_32_bit_program_into_its_own_tick_file(tmp_path: 
         date(2026, 12, 4),
     )
     assert "quote" not in [child.name for child in plain.children]
+    run_child = next(c for c in plain.children if c.name == "run")
+    assert run_child.args[run_child.args.index("--ticks-file") + 1] == str(
+        plain.folder / "ticks.csv"
+    )
 
 
 def test_ac6_launch_file_takes_a_relative_quote_program(tmp_path: Path) -> None:

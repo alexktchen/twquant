@@ -86,11 +86,20 @@ def day_plan(setup: AgentSetup, cfg: AgentConfig, session_end: time, day: date) 
         ("--bell",) if setup.bell_port is None else ("--bell", "--bell-port", str(setup.bell_port))
     )
     ticks_file, status = folder / TICKS_NAME, folder / STATUS_NAME
+    # 有元大行情（A-008）的話，交易程式與看門程式改看元大的逐筆；富邦的照錄（漏錄檢查、研究、對照）
+    trader_ticks = ticks_file if setup.quote_exe is None else folder / YUANTA_TICKS_NAME
     relay = (*head, "relay", *config, "--dsn-env", setup.dsn_env, *env, *bell)
     run: tuple[str, ...] = (*head, "run", *config, "--dir", str(folder), "--agent")
-    run += ("--strategy", setup.strategy, "--ticks-file", str(ticks_file), "--status", str(status))
+    run += (
+        "--strategy",
+        setup.strategy,
+        "--ticks-file",
+        str(trader_ticks),
+        "--status",
+        str(status),
+    )
     watch: tuple[str, ...] = (*head, "watchdog", *config, "--dir", str(folder))
-    watch += ("--ticks-file", str(ticks_file), "--status", str(status))
+    watch += ("--ticks-file", str(trader_ticks), "--status", str(status))
     if setup.ms_repo is not None:
         run += ("--ms-repo", str(setup.ms_repo))
     if setup.notify is not None:

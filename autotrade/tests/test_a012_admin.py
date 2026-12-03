@@ -115,7 +115,8 @@ def test_ac1_apply_changes_validates_saves_and_keeps_a_backup(tmp_path: Path) ->
             "sim.latency_s": "0.5",
         },
     )
-    assert done == ["一天最多進場幾次：6 → 4", "每日虧損上限（元）：不設 → 3000"]  # 沒變的不算
+    # 出貨的設定檔預設 5,000（D-237，原本不設）
+    assert done == ["一天最多進場幾次：6 → 4", "每日虧損上限（元）：5000.0 → 3000"]  # 沒變的不算
     text = path.read_text(encoding="utf-8")
     values = read_values(text)
     assert (
@@ -154,7 +155,7 @@ def test_ac1_every_field_round_trips_on_the_shipped_config(tmp_path: Path) -> No
             assert to_literal(f, shown) is not None, f
     assert shown_value(values, FIELD_BY_KEY[("risk", "entry_end")]) == "13:00:00"
     assert shown_value(values, FIELD_BY_KEY[("notify", "quiet_routine")]) == "true"
-    assert shown_value(values, FIELD_BY_KEY[("risk", "daily_loss_limit_twd")]) == ""
+    assert shown_value(values, FIELD_BY_KEY[("risk", "daily_loss_limit_twd")]) == "5000.0"  # D-237 的預設
 
 
 # ---- AC2 演練：開、看、停

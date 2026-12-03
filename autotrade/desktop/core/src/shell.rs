@@ -3,6 +3,7 @@
 //! 真的去碰程序與網路的兩件事（[`Host`]、[`Probe`]）由外面給，所以這裡可以整段用假的測。
 
 use crate::account::read_account;
+use crate::loss_limit::{read_limit, write_limit};
 use std::path::{Path, PathBuf};
 
 use crate::alerts::{event_text, for_event, for_line, CheckWatch, Throttle, Toast};
@@ -213,6 +214,47 @@ impl Shell {
         toasts
     }
 
+    /// 交易設定檔（launch.toml 指到的那一份）。
+    fn trading_config(&self) -> Result<PathBuf, String> {
+        match &self.located.launch {
+            Ok(launch) => Ok(launch.config.clone()),
+            Err(error) => Err(format!("讀不到啟動設定檔，不知道交易設定檔在哪：{error}")),
+        }
+    }
+
+    /// 交易設定檔裡現在的每日虧損上限（AC16）。
+    pub fn loss_limit(&self) -> Result<Option<f64>, String> {
+        let config = self.trading_config()?;
+        let text = std::fs::read_to_string(&config)
+            .map_err(|e| format!("讀不到交易設定檔 {}：{e}", config.display()))?;
+        read_limit(&text)
+    }
+
+    /// 使用者在畫面上輸入了每日虧損上限：寫進交易設定檔；交易程式在跑就請它收尾、照新的重開。
+    pub fn set_loss_limit(
+        &mut self,
+        value: i64,
+        host: &mut dyn Host,
+        now: i64,
+    ) -> Result<(), String> {
+        let before = self.loss_limit()?;
+        write_limit(
+            &self.trading_config()?,
+            value,
+            self.settings.loss_limit_max_twd,
+        )?;
+        if before == Some(value as f64) {
+            return Ok(());
+        }
+        self.note(Kind::Normal, &format!("每日虧損上限改成 {value} 元。"), now);
+        if self.supervisor.running() {
+            self.note(Kind::Normal, "交易程式重開一次，照新的上限跑。", now);
+            let events = self.supervisor.request_restart(host, now);
+            let _ = self.record(&events, now);
+        }
+        Ok(())
+    }
+
     /// 使用者按「打開交易程式」。
     pub fn start(&mut self) {
         self.supervisor.request_start();
@@ -366,6 +408,10 @@ impl Shell {
             ),
             DayState::Broken(error) => (None, error.clone()),
         };
+        let (loss_limit, loss_limit_error) = match self.loss_limit() {
+            Ok(value) => (value, None),
+            Err(error) => (None, Some(error)),
+        };
         let snapshot = Snapshot {
             clock: at.hms(),
             lamp: overall(&agent, &heartbeat, &day),
@@ -389,6 +435,9 @@ impl Shell {
             website_url: self.settings.website_url.clone(),
             product: self.product,
             product_label: self.product.label().to_string(),
+            loss_limit,
+            loss_limit_default: self.settings.loss_limit_default_twd,
+            loss_limit_error,
             version: self.version.clone(),
             today,
         };

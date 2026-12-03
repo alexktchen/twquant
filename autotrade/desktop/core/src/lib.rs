@@ -11,6 +11,7 @@ pub mod clock;
 pub mod detect;
 pub mod icon;
 pub mod logtail;
+pub mod loss_limit;
 pub mod names;
 pub mod preflight;
 pub mod product;

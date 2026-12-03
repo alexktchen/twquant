@@ -289,14 +289,16 @@ def pump_messages(done: Callable[[], bool], timeout_s: float) -> bool:
     ]
     msg = wintypes.MSG()
     deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        if done():
-            return True
+    while True:
+        # 先把已經到的訊息處理完再看 done()：timeout 0 也會處理一輪（交易程式每筆行情來時就是這樣用）
         while user32.PeekMessageW(byref(msg), None, 0, 0, PM_REMOVE):
             user32.TranslateMessage(byref(msg))
             user32.DispatchMessageW(byref(msg))
+        if done():
+            return True
+        if time.monotonic() >= deadline:
+            return False
         user32.MsgWaitForMultipleObjects(0, None, False, PUMP_WAIT_MS, QS_ALLINPUT)
-    return done()
 
 
 @dataclass
