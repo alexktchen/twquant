@@ -31,6 +31,7 @@
           <div class="lamp-detail" id="agent-detail"></div>
         </div>
       </div>
+      <p class="product-now">交易商品：<b id="product-now">—</b></p>
       <div class="buttons">
         <button type="button" class="primary" id="btn-start" disabled>打開交易程式</button>
         <button type="button" id="btn-stop" disabled>關掉交易程式</button>
@@ -95,6 +96,14 @@
 
     <section class="card" id="card-more">
       <h2><span class="glyph" aria-hidden="true">⚙</span>設定與捷徑</h2>
+      <div class="setting">
+        <div class="switch-title">交易商品</div>
+        <div class="segmented" role="radiogroup" aria-label="交易商品">
+          <button type="button" role="radio" data-product="微台" aria-checked="false">微台</button>
+          <button type="button" role="radio" data-product="小台" aria-checked="false">小台</button>
+        </div>
+        <div class="switch-note" id="product-note">微台一點 10 元，小台一點 50 元。換了會把交易程式重開一次。</div>
+      </div>
       <label class="switch">
         <input type="checkbox" id="autostart" disabled>
         <span class="switch-words">

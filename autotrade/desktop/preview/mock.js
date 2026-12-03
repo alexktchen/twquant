@@ -96,6 +96,8 @@
     autostart: true,
     data_dir: "D:\\project\\twquant\\data\\autotrade\\agent",
     website_url: "",
+    product: "Micro",
+    product_label: "微台",
     version: "0.1.0",
   };
 
@@ -172,6 +174,10 @@
       invoke: async (name, args) => {
         said.push([name, args || null]);
         if (name === "get_snapshot") return current;
+        if (name === "set_product") {
+          current = { ...current, product_label: args.product, product: args.product === "小台" ? "Mini" : "Micro" };
+          return args.product;
+        }
         if (name === "set_autostart") {
           current = { ...current, autostart: args.on };
           return args.on;

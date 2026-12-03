@@ -23,3 +23,5 @@ pub const TROUBLE_MARKS: [&str; 2] = ["自己結束了", "今天不再重開"];
 pub const REMOTE_MARK: &str = "收到遠端";
 /// 安裝好的 exe 要帶的指令（`autotrade/cli.py` 的 `launch`）：照旁邊的 `launch.toml` 開常駐的 agent。
 pub const LAUNCH_COMMAND: &str = "launch";
+/// 指明照哪一份啟動設定檔開（`autotrade/cli.py` 的 `launch --file`）：選了小台時用桌面程式產生的那一份。
+pub const LAUNCH_FILE_FLAG: &str = "--file";

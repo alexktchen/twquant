@@ -12,6 +12,7 @@ pub mod icon;
 pub mod logtail;
 pub mod names;
 pub mod preflight;
+pub mod product;
 pub mod settings;
 pub mod shell;
 pub mod status;
