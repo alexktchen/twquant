@@ -253,3 +253,22 @@ def test_ac5_the_command_refuses_inside_a_repository_before_touching_the_compone
     monkeypatch.setattr(cli, "open_link", no_link)
     with pytest.raises(ConfigError, match="程式庫以外"):
         cli.run_account(CONFIG_PATH, tmp_path / ACCOUNT_NAME, None, True)
+
+
+def test_ac5_the_packaged_build_moves_to_its_own_folder_before_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    data = repo / "data"
+    data.mkdir()
+    install = tmp_path / "install"
+    install.mkdir()
+    monkeypatch.chdir(data)  # agent 開它時的工作資料夾在程式庫底下
+    monkeypatch.setattr(cli, "is_frozen", lambda: True)
+    monkeypatch.setattr(cli.sys, "executable", str(install / "twquant-agent.exe"))
+    for name in ("YUANTA_ID", "YUANTA_PASSWORD"):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(ConfigError, match="YUANTA_ID"):  # 過了程式庫那一關，停在帳密
+        cli.run_account(CONFIG_PATH, data / ACCOUNT_NAME, None, True)
+    assert Path.cwd() == install / cli.YUANTA_WORKDIR

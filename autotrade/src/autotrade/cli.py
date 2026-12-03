@@ -541,6 +541,7 @@ def run_agent(
 
 
 AGENT_LOG = "agent.log"
+YUANTA_WORKDIR = "yuanta"  # 安裝好的版本查元大帳戶時的工作資料夾（在安裝資料夾裡）
 
 
 def agent_log(path: Path) -> Callable[[str], None]:
@@ -668,6 +669,12 @@ def run_account(config: Path, out: Path, env_file: Path | None, once: bool) -> i
         raise ConfigError("設定檔沒有 [account]")
     if not out.parent.is_dir():
         raise FileNotFoundError(f"資料夾不存在：{out.parent}")
+    if is_frozen():
+        # 安裝好的版本是 agent 開的，工作資料夾是紀錄資料夾（可能在程式庫底下）：換到安裝資料夾裡專用的子資料夾，
+        # 元大元件在執行的資料夾寫的記錄檔就留在那裡
+        home = Path(sys.executable).resolve().parent / YUANTA_WORKDIR
+        home.mkdir(exist_ok=True)
+        os.chdir(home)
     if inside_repo(Path.cwd()):
         raise ConfigError("請在程式庫以外的資料夾跑（元大的元件會在執行的資料夾寫記錄檔）")
     env = read_env((ENV_ID, ENV_PASSWORD), env_file)
