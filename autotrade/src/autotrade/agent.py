@@ -18,6 +18,7 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import IO
 
+from autotrade.account import ACCOUNT_NAME
 from autotrade.config import AgentConfig
 from autotrade.jobs import HEADLINE, STATUS_NAME, TICKS_NAME, Proc, Spawner, _end, popen
 from autotrade.model import TAIPEI, require_taipei
@@ -66,10 +67,13 @@ class AgentSetup:
     notify: str | None = None  # send／print／None
     # 打包成 exe 之後（A-023）：python 那一欄就是 exe 自己，子程序直接用 `exe 指令 …` 開，沒有 `-m autotrade`
     frozen: bool = False
+    account: bool = (
+        False  # 設定檔有 [account]：多開一支查元大帳戶餘額的（A-026），中繼程式也把它送上去
+    )
 
 
 def day_plan(setup: AgentSetup, cfg: AgentConfig, session_end: time, day: date) -> DayPlan:
-    """那一天要開的五支程序。資料夾沒有就建。"""
+    """那一天要開的五支程序（設定檔有 [account] 就六支）。資料夾沒有就建。"""
     folder = setup.base / day.isoformat()
     (folder / WATCHDOG_DIR).mkdir(parents=True, exist_ok=True)
     head = (setup.python,) if setup.frozen else (setup.python, "-m", "autotrade")
@@ -94,14 +98,20 @@ def day_plan(setup: AgentSetup, cfg: AgentConfig, session_end: time, day: date) 
     ticks = (*ticks, "--day", day.isoformat(), "--dsn-env", setup.ticks_dsn_env, *env)
     main_relay = (*relay, "--dir", str(folder), "--status", str(status))
     main_relay = (*main_relay, "--bus", "--consumer", setup.mode)
+    account_file = folder / ACCOUNT_NAME
+    if setup.account:
+        main_relay = (*main_relay, "--account", str(account_file))
     watch_relay = (*relay, "--dir", str(folder / WATCHDOG_DIR), "--consumer", "watchdog")
-    children = (
+    children: tuple[Child, ...] = (
         Child("ticks", ticks),
         Child("relay", main_relay),
         Child("relay_watchdog", watch_relay),
         Child("watchdog", watch),
         Child("run", run, not_before=cfg.trader_start, done_ok=True, not_after=session_end),
     )
+    if setup.account:
+        account = (*head, "account", *config, "--out", str(account_file), *env)
+        children = (*children, Child("account", account))
     return DayPlan(folder, children)
 
 

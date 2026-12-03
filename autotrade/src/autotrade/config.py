@@ -167,6 +167,18 @@ DAILY_PRICE_LIMIT = 0.10  # 期交所：臺指類期貨每日漲跌幅上限 10%
 
 
 @dataclass(frozen=True)
+class AccountConfig:
+    """元大帳戶的餘額（A-026）：定時登入查權益數與未平倉。只查詢，不下單。"""
+
+    host: str  # 元大下單主機
+    port: str  # 連接埠（元件要字串）
+    every_s: float  # 多久查一次
+    logon_timeout_s: float  # 登入最多等幾秒
+    wait_s: float  # 每一個查詢最多等幾秒
+    account: str | None = None  # 期貨帳號不只一個時，用哪一個（末幾碼）
+
+
+@dataclass(frozen=True)
 class YuantaVerifyConfig:
     """元大驗證指令（A-009 第二段、D-233）：在正式帳戶掛 1 口很遠的買進限價單、收回報、刪掉。"""
 
@@ -234,6 +246,7 @@ class Config:
     watchdog: WatchdogConfig | None = None
     yuanta: YuantaConfig | None = None
     yuanta_verify: YuantaVerifyConfig | None = None
+    account: AccountConfig | None = None
 
 
 def _need(table: dict[str, Any], key: str, where: str) -> Any:
@@ -544,6 +557,29 @@ def parse_config(raw: dict[str, Any]) -> Config:
         seconds = (yuanta_verify.fresh_s, yuanta_verify.logon_timeout_s, yuanta_verify.wait_s)
         if min(*seconds, yuanta_verify.price_tick) <= 0:
             raise ConfigError(f"[yuanta_verify] 的秒數與 price_tick 都要大於 0：{yuanta_verify}")
+    account = None
+    if "account" in raw:
+        a, where = raw["account"], "account"
+        suffix = a.get("account")
+        account = AccountConfig(
+            host=str(_need(a, "host", where)),
+            port=str(_need(a, "port", where)),
+            every_s=float(_need(a, "every_s", where)),
+            logon_timeout_s=float(_need(a, "logon_timeout_s", where)),
+            wait_s=float(_need(a, "wait_s", where)),
+            account=None if suffix is None else str(suffix),
+        )
+        if not account.host or not account.port.isdigit():
+            raise ConfigError(f"[account] host 要有、port 要是數字：{account}")
+        if min(account.logon_timeout_s, account.wait_s) <= 0:
+            raise ConfigError(f"[account] 的秒數都要大於 0：{account}")
+        if account.every_s < account.logon_timeout_s + 2 * account.wait_s:
+            raise ConfigError(
+                "[account] every_s 要比一輪最久的時間（登入＋兩個查詢）長，"
+                f"不然上一輪還沒做完就要開始下一輪：{account}"
+            )
+        if account.account is not None and not account.account.isdigit():
+            raise ConfigError(f"[account] account 要是帳號的末幾碼（數字）：{account.account!r}")
     return Config(
         mode=mode,
         contract=contract,
@@ -559,6 +595,7 @@ def parse_config(raw: dict[str, Any]) -> Config:
         watchdog=watchdog,
         yuanta=yuanta,
         yuanta_verify=yuanta_verify,
+        account=account,
     )
 
 

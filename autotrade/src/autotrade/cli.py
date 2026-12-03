@@ -12,6 +12,8 @@ from collections.abc import Callable, Sequence
 from datetime import date, datetime
 from pathlib import Path
 
+from autotrade.account_loop import AccountWatch
+from autotrade.account_loop import run as run_account_loop
 from autotrade.agent import WATCHDOG_DIR, AgentSetup, Supervisor, day_plan
 from autotrade.agent import run as run_supervisor
 from autotrade.bell import PgBell, open_bell
@@ -285,6 +287,7 @@ def run_relay(
     bell: bool = False,
     bell_port: int | None = None,
     bus: bool = False,
+    account: Path | None = None,
 ) -> None:
     """跑中繼程式：資料庫 ↔ 本機資料夾裡的指令檔與回報檔。跟交易程式是不同的程序。
 
@@ -315,6 +318,8 @@ def run_relay(
         db.ensure_requests()  # 遙控指令的表（A-016）；編號用指令表的序號，所以排在後面
         if bus:
             db.ensure_bus()  # 訊息匯流排（A-019）
+        if account is not None:
+            db.ensure_account()  # 元大帳戶的餘額（A-026）
         if doorbell is not None:
             db.ensure_bell()  # 建表的時候順便把門鈴的觸發器建好
             if bus:
@@ -329,6 +334,8 @@ def run_relay(
         ensure=ensure,
         requests=db,
         bus=db if bus else None,
+        account=account,
+        accounts=None if account is None else db,
     )
     try:
         run(relay, once=once, bell=doorbell)
@@ -514,6 +521,7 @@ def run_agent(
         env_file=env_file,
         bell_port=bell_port,
         notify=notify,
+        account=cfg.account is not None,
     )
     agent_cfg, session_end = cfg.agent, cfg.session.end
     supervisor = Supervisor(
@@ -653,6 +661,49 @@ def run_ticks(
         print("行情中繼停止")
 
 
+def run_account(config: Path, out: Path, env_file: Path | None, once: bool) -> int:
+    """元大帳戶的餘額（A-026）：定時登入查權益數與未平倉，寫成 account.json。只查詢，不下單。"""
+    cfg = load_config(config)
+    if cfg.account is None:
+        raise ConfigError("設定檔沒有 [account]")
+    if not out.parent.is_dir():
+        raise FileNotFoundError(f"資料夾不存在：{out.parent}")
+    if inside_repo(Path.cwd()):
+        raise ConfigError("請在程式庫以外的資料夾跑（元大的元件會在執行的資料夾寫記錄檔）")
+    env = read_env((ENV_ID, ENV_PASSWORD), env_file)
+    missing = [name for name in (ENV_ID, ENV_PASSWORD) if name not in env]
+    if missing:
+        raise ConfigError(f"環境變數沒有設定：{'、'.join(missing)}（可以用 --env-file 指到 .env）")
+    opened = open_link()
+    watch = AccountWatch(
+        opened.link,
+        cfg.account,
+        (env[ENV_ID], env[ENV_PASSWORD]),
+        out,
+        lambda: datetime.now(TAIPEI),
+    )
+    print(
+        f"元大帳戶餘額：每 {cfg.account.every_s:g} 秒查一次 → {out}（只查詢，不下單）", flush=True
+    )
+    try:
+        run_account_loop(watch, once=once, say=lambda text: print(text, flush=True))
+    except KeyboardInterrupt:
+        print("帳戶餘額停止")
+    return 0
+
+
+def typed_or_nothing(ask: Callable[[str], str]) -> Callable[[str], str]:
+    """問一句話；輸入已經到底（沒有人在打字）就當成什麼都沒打，也就是不送。"""
+
+    def asked(question: str) -> str:
+        try:
+            return ask(question)
+        except EOFError:
+            return ""
+
+    return asked
+
+
 def inside_repo(folder: Path) -> bool:
     """這個資料夾是不是在某個 git 程式庫裡面。"""
     return any((parent / ".git").exists() for parent in (folder, *folder.parents))
@@ -703,7 +754,7 @@ def run_yuanta_verify(
             cfg.yuanta_verify,
             (env[ENV_ID], env[ENV_PASSWORD]),
             lambda: last_trade(ticks),
-            ask,
+            typed_or_nothing(ask),
             say,
             lambda: datetime.now(TAIPEI),
             account,
@@ -921,6 +972,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--push-subs", type=Path, help="另外送網站推播：tools/pull_push_subs.py 拉下來的訂閱檔"
     )
     relay = sub.add_parser("relay", help="中繼程式：把遠端停止指令拿下來、把結果與狀態送上去")
+    relay.add_argument(
+        "--account", type=Path, help="元大帳戶餘額的檔（account 指令寫的），有變就送上去"
+    )
     relay.add_argument("--config", type=Path, required=True)
     relay.add_argument("--dir", type=Path, required=True, help="跟交易程式共用的資料夾（絕對路徑）")
     relay.add_argument(
@@ -1056,6 +1110,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     admin.add_argument("--port", type=int, default=8765)
     admin.add_argument("--no-open", action="store_true", help="不要自動打開瀏覽器")
+    account = sub.add_parser(
+        "account", help="元大帳戶的餘額：定時登入查權益數與未平倉，寫成檔案（只查詢，不下單）"
+    )
+    account.add_argument("--config", type=Path, required=True)
+    account.add_argument("--out", type=Path, required=True, help="account.json 寫到哪（絕對路徑）")
+    account.add_argument("--env-file", type=Path, help="從這個 .env 讀元大的登入資訊")
+    account.add_argument("--once", action="store_true", help="只查一次就結束")
     yuanta = sub.add_parser(
         "yuanta-verify",
         help="元大驗證：在正式帳戶掛 1 口很遠的買進限價單、收回報、刪掉（會送出真的委託，請自己執行）",
@@ -1191,8 +1252,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             bell=args.bell,
             bell_port=args.bell_port,
             bus=args.bus,
+            account=args.account,
         )
         return 0
+    if args.command == "account":
+        return run_account(args.config, args.out, args.env_file, args.once)
     if args.command == "yuanta-verify":
         try:
             return run_yuanta_verify(

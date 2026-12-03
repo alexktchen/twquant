@@ -3,6 +3,7 @@
 //! 讀檔一律用標準函式庫預設的開法：Windows 上那是「別人可以同時讀、寫、換掉」，
 //! 所以這裡讀 `status.json` 的時候，交易程式照樣可以把它換成新的（Python 那邊自己讀就會擋到，見 `runner._write_status`）。
 
+use crate::account::AccountView;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -291,6 +292,8 @@ pub struct Snapshot {
     pub day: Option<DayView>,
     /// 沒有 `day` 的時候，為什麼沒有
     pub day_note: String,
+    /// 元大帳戶的餘額（A-026）；agent 沒在查就是 None
+    pub account: Option<AccountView>,
     pub checks: Vec<Check>,
     /// 今天的漏錄檢查
     pub record: Vec<Line>,

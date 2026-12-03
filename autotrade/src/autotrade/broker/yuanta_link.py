@@ -53,6 +53,7 @@ STATUS_ALL, STATUS_WORKING = "0", "1"  # 委託狀態：全部、未成交
 KIND_ALL = "*"
 SCOPE_CANCELLABLE, SCOPE_TODAY = "0", "1"  # 可刪減的、當日全部
 OPEN_POSITION = "FA001"  # 未平倉查詢
+EQUITY = "FA003"  # 權益數查詢
 PM_REMOVE = 0x0001
 QS_ALLINPUT = 0x04FF
 PUMP_WAIT_MS = 50
@@ -229,20 +230,28 @@ class YuantaLink:
             raise YuantaLinkError(f"委託查詢 {timeout_s:.0f} 秒內沒有回應")
         return self.inbox.order_queries[seen]
 
-    def open_position(self, account: Account, timeout_s: float) -> tuple[int, str]:
-        """查未平倉（合計）：回傳（筆數、元大給的原文）。原文的格式還沒有對過文件以外的實例。"""
+    def _query(self, func: str, params: str, timeout_s: float) -> tuple[int, str]:
+        """一般通用查詢：送出、等結果。"""
         self._queries += 1
-        work_id = f"{OPEN_POSITION}-{self._queries}"
-        params = (
-            f"Func={OPEN_POSITION}|bhno={account.branch}|acno={account.number}"
-            f"|suba={account.sub}|kind=A|FC=N"
-        )
-        ret = int(self._control.UserDefinsFunc(params, work_id))
+        work_id = f"{func}-{self._queries}"
+        ret = int(self._control.UserDefinsFunc(f"Func={func}|{params}", work_id))
         if ret < 0:
-            raise YuantaLinkError(f"未平倉查詢送不出去：{status_text(ret)}")
+            raise YuantaLinkError(f"{func} 查詢送不出去：{status_text(ret)}")
         if not self.wait(lambda: work_id in self.inbox.queries, timeout_s):
-            raise YuantaLinkError(f"未平倉查詢 {timeout_s:.0f} 秒內沒有回應")
+            raise YuantaLinkError(f"{func} 查詢 {timeout_s:.0f} 秒內沒有回應")
         return self.inbox.queries[work_id]
+
+    def equity(self, account: Account, timeout_s: float) -> tuple[int, str]:
+        """查權益數（台幣基幣）：回傳（筆數、元大給的原文）。"""
+        params = (
+            f"bhno={account.branch}|acno={account.number}|suba={account.sub}|type=1|currency=TWD"
+        )
+        return self._query(EQUITY, params, timeout_s)
+
+    def open_position(self, account: Account, timeout_s: float) -> tuple[int, str]:
+        """查未平倉（合計）：回傳（筆數、元大給的原文）。"""
+        params = f"bhno={account.branch}|acno={account.number}|suba={account.sub}|kind=A|FC=N"
+        return self._query(OPEN_POSITION, params, timeout_s)
 
     def logout(self) -> None:
         """登出。"""

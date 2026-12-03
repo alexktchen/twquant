@@ -2,6 +2,7 @@
 //!
 //! 真的去碰程序與網路的兩件事（[`Host`]、[`Probe`]）由外面給，所以這裡可以整段用假的測。
 
+use crate::account::read_account;
 use std::path::{Path, PathBuf};
 
 use crate::alerts::{event_text, for_event, for_line, CheckWatch, Throttle, Toast};
@@ -301,6 +302,9 @@ impl Shell {
             heartbeat,
             day: day_view,
             day_note,
+            account: day_dir
+                .as_ref()
+                .and_then(|dir| read_account(dir, now, self.settings.account_stale_s)),
             checks: check_list,
             record: self
                 .book

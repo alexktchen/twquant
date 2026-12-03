@@ -149,6 +149,24 @@
     $("events-empty").classList.toggle("hidden", day.events.length > 0);
   }
 
+  // 元大帳戶的餘額（A-026）：agent 沒在查就整塊不出現
+  function renderAccount(snap) {
+    const account = snap.account;
+    $("card-account").classList.toggle("hidden", !account);
+    if (!account) return;
+    setLamp("account", account.lamp);
+    $("account-who").textContent = account.account + (account.checked ? "　查到 " + account.checked : "");
+    $("account-tiles").replaceChildren(
+      ...account.tiles.map((tile) => {
+        const box = el("div", "tile" + (tile.bad ? " tile-bad" : ""));
+        box.append(el("div", "tile-name", tile.label));
+        box.append(el("div", "tile-value", tile.value));
+        box.append(el("div", "tile-note", tile.sub));
+        return box;
+      }),
+    );
+  }
+
   function renderLog(snap) {
     const list = $("log");
     const last = snap.log.length ? snap.log[snap.log.length - 1] : null;
@@ -179,6 +197,7 @@
     $("record-empty").classList.toggle("hidden", snap.record.length > 0);
 
     renderDay(snap);
+    renderAccount(snap);
 
     $("checks").replaceChildren(
       ...snap.checks.map((check) => {

@@ -25,6 +25,7 @@ db_host = "127.0.0.1"                       # 本機資料庫（Docker 裡的 Po
 db_port = 5433
 db_timeout_ms = 800
 ticks_stale_s = 90                          # 盤中行情檔這麼久沒變大就算停住（跟看門程式的 tick_stale_s 一樣）
+account_stale_s = 900                       # 元大帳戶的檔這麼久沒更新就亮黃燈（agent 預設每 5 分鐘查一次，寬限三輪）
 status_bad_reads = 3                        # 狀態檔連續這麼多次讀不懂才講（交易程式正在換檔的那一瞬間會讀不到，不算）
 
 # 紀錄

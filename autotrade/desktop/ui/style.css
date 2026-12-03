@@ -167,6 +167,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .tile-value { font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .tile-value.small-value { font-size: 1.1rem; line-height: 2.25rem; }
 .tile-note { color: var(--mute); font-size: 0.85rem; min-height: 1.3em; }
+.tile.tile-bad .tile-value { color: var(--bad); }
 .gain { color: var(--up); }
 .loss { color: var(--down); }
 

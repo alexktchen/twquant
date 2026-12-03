@@ -5,6 +5,8 @@
 pub const AGENT_LOG: &str = "agent.log";
 /// 給網站的狀態檔（`autotrade/jobs.py` 的 `STATUS_NAME`），在每天的資料夾裡。
 pub const STATUS_NAME: &str = "status.json";
+/// 元大帳戶的餘額（`autotrade/account.py` 的 `ACCOUNT_NAME`），在每天的資料夾裡；agent 設定檔有 `[account]` 才有。
+pub const ACCOUNT_NAME: &str = "account.json";
 /// 行情中繼寫的逐筆檔（`autotrade/jobs.py` 的 `TICKS_NAME`）。
 pub const TICKS_NAME: &str = "ticks.csv";
 /// 交易程式的心跳檔（`autotrade/control.py` 的 `HEARTBEAT_NAME`）：每讀一次指令檔就碰一下。
