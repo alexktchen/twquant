@@ -64,7 +64,9 @@ def render(size: int) -> bytes:
                 out += b"\x00\x00\x00\x00"
             else:
                 alpha = round(255 * covered / (steps * steps))
-                out += bytes((round(red / covered), round(green / covered), round(blue / covered), alpha))
+                out += bytes(
+                    (round(red / covered), round(green / covered), round(blue / covered), alpha)
+                )
     return bytes(out)
 
 
@@ -101,7 +103,9 @@ def _bitmap_layer(size: int, rgba: bytes) -> bytes:
             if rgba[(row * size + column) * 4 + 3] == 0:
                 bits[column // 8] |= 0x80 >> (column % 8)
         mask += bits
-    header = struct.pack("<IiiHHIIiiII", 40, size, size * 2, 1, 32, 0, len(pixels) + len(mask), 0, 0, 0, 0)
+    header = struct.pack(
+        "<IiiHHIIiiII", 40, size, size * 2, 1, 32, 0, len(pixels) + len(mask), 0, 0, 0, 0
+    )
     return header + bytes(pixels) + bytes(mask)
 
 
