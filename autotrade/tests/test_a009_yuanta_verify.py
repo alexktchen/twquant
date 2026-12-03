@@ -455,3 +455,11 @@ def test_ac13_the_shipped_settings_and_bad_values() -> None:
 
 def test_ac13_send_fields_type_is_what_the_link_takes() -> None:
     assert isinstance(verify_order(NOW, LAST, CFG, VCFG, ME), SendFields)
+
+
+def test_ac12_input_that_has_ended_counts_as_not_confirmed() -> None:
+    def ended(question: str) -> str:
+        raise EOFError
+
+    assert cli.typed_or_nothing(ended)("確定？") == ""
+    assert cli.typed_or_nothing(lambda question: "39234")("確定？") == "39234"
