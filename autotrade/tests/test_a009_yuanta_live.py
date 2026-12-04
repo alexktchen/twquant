@@ -412,3 +412,64 @@ def test_ac8_the_agent_adds_a_live_watchdog_that_shares_the_stop_folder(tmp_path
     assert dog.args[dog.args.index("--dir") + 1] == str(plan.folder / LIVE_DIR)
     assert dog.args[dog.args.index("--control-dir") + 1] == str(plan.folder / WATCHDOG_DIR)
     assert dog.args[dog.args.index("--env-file") + 1] == str(Path("C:/x/.env"))
+
+
+# ---- AC9 元大同時最多兩條登入（2026-12-04 實測）
+
+
+def test_ac9_with_live_on_the_balance_rides_on_the_live_watchdogs_login(tmp_path: Any) -> None:
+    import tomllib
+    from datetime import date, time
+    from pathlib import Path
+
+    from autotrade.account import ACCOUNT_NAME
+    from autotrade.agent import AgentSetup, day_plan
+    from autotrade.config import parse_config
+    from test_a014_runner import CONFIG_PATH
+
+    cfg = parse_config(tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8")))
+    assert cfg.agent is not None
+    base = {"env_file": Path("C:/x/.env"), "quote_exe": Path("C:/x/q.exe"), "account": True}
+    live = day_plan(
+        AgentSetup("py", CONFIG_PATH, tmp_path, "none", "sim", "DSN", "TICKS", live_config=Path("C:/x/l.toml"), **base),  # type: ignore[arg-type]
+        cfg.agent, time(13, 45), date(2026, 12, 4),
+    )  # fmt: skip
+    names = [c.name for c in live.children]
+    assert "account" not in names  # 不另外登入
+    dog = next(c for c in live.children if c.name == "watchdog_live")
+    assert dog.args[dog.args.index("--account-out") + 1] == str(live.folder / ACCOUNT_NAME)
+    sim = day_plan(
+        AgentSetup("py", CONFIG_PATH, tmp_path, "none", "sim", "DSN", "TICKS", **base),  # type: ignore[arg-type]
+        cfg.agent, time(13, 45), date(2026, 12, 4),
+    )  # fmt: skip
+    assert "account" in [c.name for c in sim.children]
+
+
+def test_ac9_the_shared_balance_query_does_not_log_in_or_out(tmp_path: Any) -> None:
+    import json
+
+    from autotrade.account_loop import AccountWatch
+    from autotrade.config import AccountConfig
+
+    broker, control, _ = make()
+    equity = (
+        "RETC=00000|EMSG=查詢完成|EQUITY=40000|CANUSE_MARGIN=40000|CANDRAW_MARGIN=40000|ALL_IM=0|ALL_MM=0|"
+        "ALL_RISK_RATE=0|FLOAT_MARGIN=0|GRANTAL=0|COMMISSION_ALL=0|TAX_RATE=0|BALANCE=40000|CALL_MARGIN=0|ORDER_IM=0"
+    )
+    answers = iter([equity, EMPTY_POSITION])
+
+    def answer(params: str, work_id: str) -> int:
+        text = next(answers)
+        control.later(lambda: control.inbox.OnUserDefinsFuncResult(None, 1, text, work_id))
+        return 100
+
+    control.UserDefinsFunc = answer  # type: ignore[method-assign]
+    control.SetFutOrdConnection = lambda *a: (_ for _ in ()).throw(AssertionError("不該登入"))  # type: ignore[method-assign]
+    out = tmp_path / "account.json"
+    watch = AccountWatch(
+        broker.link, AccountConfig("h", "443", 300.0, 30.0, 20.0), ("A", "B"), out, lambda: NOW,
+        account=ME, shared=True,
+    )  # fmt: skip
+    assert watch.step() is None
+    snap = json.loads(out.read_text(encoding="utf-8"))
+    assert snap["ok"] and snap["numbers"]["equity"] == 40000.0 and snap["open_lots"] == 0

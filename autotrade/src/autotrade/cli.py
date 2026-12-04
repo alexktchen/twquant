@@ -58,7 +58,7 @@ from autotrade.strategy.base import NullStrategy, Strategy
 from autotrade.strategy.momentum import MomentumStrategy, load_original
 from autotrade.tickrelay import RecordCheck, TickRelay, fubon_symbol, open_tick_db
 from autotrade.tickrelay import run as run_tick_relay
-from autotrade.watchdog import Alert, SimWatchBroker, Watchdog
+from autotrade.watchdog import Alert, SimWatchBroker, WatchBroker, Watchdog
 from autotrade.yuanta_verify import (
     ENV_ID,
     ENV_PASSWORD,
@@ -429,7 +429,11 @@ def run_trade(
         broker=live_broker,
         link_step=link_step,
     )
-    return 0 if runner.run().ok else 1
+    try:
+        return 0 if runner.run().ok else 1
+    finally:
+        if isinstance(live_broker, YuantaBroker):
+            live_broker.link.logout()  # 不登出的話，那條登入會佔著元大的名額（同時最多兩條）
 
 
 def open_live_broker(
@@ -510,6 +514,7 @@ def run_watchdog(
     env_file: Path | None,
     notify_log: Path | None,
     control_dir: Path | None = None,
+    account_out: Path | None = None,
 ) -> None:
     """跑獨立看門程式（A-020）：盯交易程式的心跳、行情、部位，與沒人回報的遠端停止。"""
     cfg = load_config(config)
@@ -523,12 +528,26 @@ def run_watchdog(
     finish: Callable[[], None] = lambda: None  # noqa: E731
     if notify is not None:
         alert, finish = open_alerter(cfg, notify, env_file, notify_log)
+    broker: WatchBroker = (
+        open_watch_broker(cfg, env_file) if cfg.mode == "live" else SimWatchBroker()
+    )
+    balance: AccountWatch | None = None
+    if (
+        account_out is not None
+        and isinstance(broker, YuantaWatchBroker)
+        and cfg.account is not None
+    ):
+        balance = AccountWatch(
+            broker.link, cfg.account, broker.credentials, account_out, wall_clock,
+            account=broker.account, shared=True,
+        )  # fmt: skip
+    next_balance = wall_clock()
     dog = Watchdog(
         cfg,
         folder,
         ticks_file,
         status,
-        open_watch_broker(cfg, env_file) if cfg.mode == "live" else SimWatchBroker(),
+        broker,
         FileControl(own, cfg.control.stale_s),
         alert,
     )
@@ -543,11 +562,17 @@ def run_watchdog(
     )
     try:
         while True:
-            dog.step(wall_clock())
+            now = wall_clock()
+            dog.step(now)
+            if balance is not None and cfg.account is not None and now >= next_balance:
+                balance.step()
+                next_balance = now + timedelta(seconds=cfg.account.every_s)
             time_module.sleep(cfg.watchdog.check_s)
     except KeyboardInterrupt:
         print("看門程式停止")
     finally:
+        if isinstance(broker, YuantaWatchBroker):
+            broker.link.logout()  # 不登出的話，那條登入會佔著元大的名額（同時最多兩條）
         finish()
 
 
@@ -595,7 +620,9 @@ def run_agent(
     if cfg.agent is None or cfg.watchdog is None or cfg.control is None:
         raise ConfigError("常駐的 agent 要設定檔有 [agent]、[watchdog]、[control]")
     if cfg.mode != "sim":
-        raise ConfigError("常駐的 agent 現在只跑模擬：真單要等元大的行情與下單接上（A-008、A-009）")
+        raise ConfigError(
+            "agent 的主設定檔要是模擬的；真單用啟動設定檔的 live_config（桌面程式的「真單送出」）另外開"
+        )
     if not base.is_dir():
         raise FileNotFoundError(f"資料夾不存在：{base}")
     setup = AgentSetup(
@@ -1258,6 +1285,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     watch.add_argument(
         "--control-dir", type=Path, help="遠端停止備援的資料夾（預設是 --dir 底下的 watchdog）"
     )
+    watch.add_argument(
+        "--account-out",
+        type=Path,
+        help="真單：用看門程式的元大連線順便查餘額，寫到這個檔（agent 真單開著時用）",
+    )
     ticks = sub.add_parser(
         "ticks", help="行情中繼：本機資料庫裡富邦錄的逐筆 → 檔案，給交易程式跟著讀"
     )
@@ -1425,6 +1457,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.env_file,
             args.notify_log,
             args.control_dir,
+            args.account_out,
         )
         return 0
     if args.command == "ticks":

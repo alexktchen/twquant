@@ -1,6 +1,6 @@
 """模擬交易程式（A-014／D-227）：盤中常駐。跟著行情跑策略、聽遠端緊急停止、把狀態寫給網站、發通知。
 
-現在只跑模擬（模擬券商）。真單要等元大的行情與下單轉接（A-008、A-009），這裡會直接拒絕。
+模擬用模擬券商；真單（D-238）由外面建好元大券商與連線看守交進來（cli.open_live_broker）。
 
 幾條規矩：
 - 兩個時鐘。行情用行情自己的時間（跟重播一樣，所以同一份行情重算結果相同）；
@@ -246,10 +246,12 @@ class Runner:
             self.notifier.on_event(event)
 
     def _check(self) -> None:
-        if self.cfg.mode != "sim":
+        # 真單設定檔一定要配外面建好的元大券商；模擬設定檔一定用模擬券商（D-238）
+        if (self.cfg.mode == "live") != (self.broker is not None):
             raise ConfigError(
-                "這支程式現在只跑模擬：真單要等元大的行情與下單接上（A-008、A-009），"
-                f"設定檔的 mode 是 {self.cfg.mode!r}"
+                f"設定檔的 mode 是 {self.cfg.mode!r}，券商卻是"
+                + ("元大（真單）" if self.broker is not None else "模擬")
+                + "：真單設定檔要配元大券商、模擬設定檔要配模擬券商"
             )
         if not self.folder.is_dir():
             raise FileNotFoundError(f"資料夾不存在：{self.folder}")

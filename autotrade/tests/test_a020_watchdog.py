@@ -390,6 +390,10 @@ def test_ac5_a_released_stop_can_be_raised_again_but_an_active_one_is_not_overwr
     first = clock_at(9, 0)
     write_local_stop(tmp_path, first, "先前的原因")
     dog = world.dog()
+    # 看門程式剛開的頭 heartbeat_stale_s 秒不判心跳（D-238：重開時心跳檔還是舊的）：先看一輪暖機
+    write_inbox(tmp_path / "watchdog", clock_at(9, 4), [])
+    dog.step(clock_at(9, 4))
+    assert world.alerts == []
     write_inbox(tmp_path / "watchdog", clock_at(9, 5), [])
     dog.step(clock_at(9, 5))  # 沒心跳 → 出事，但今天已經有一份還沒解除的停手檔
     assert len(world.alerts) == 1 and stop_file(world) == (first, "先前的原因")
@@ -397,6 +401,8 @@ def test_ac5_a_released_stop_can_be_raised_again_but_an_active_one_is_not_overwr
         json.dumps({"at": clock_at(9, 6).isoformat()}), encoding="utf-8"
     )
     again = world.dog()  # 看門程式重開（或換了一種狀況）
+    write_inbox(tmp_path / "watchdog", clock_at(9, 6), [])
+    again.step(clock_at(9, 6))  # 暖機
     write_inbox(tmp_path / "watchdog", clock_at(9, 7), [])
     again.step(clock_at(9, 7))
     assert stop_file(world) == (clock_at(9, 7), "交易程式沒有心跳")
@@ -448,3 +454,16 @@ def test_ac6_config_is_validated_and_the_program_refuses_what_it_cannot_watch(
             lambda ts, head, lines: None,
         )
     assert time(8, 45) == parsed.session.start  # 看門程式的盯梢時段跟著設定檔的開盤、收盤
+
+
+def test_ac5_a_freshly_started_watchdog_waits_before_judging_the_heartbeat(tmp_path: Path) -> None:
+    """agent 重開時交易程式也在重開、心跳檔還是舊的：看門程式剛開的頭 heartbeat_stale_s 秒不判心跳（D-238）。"""
+    world = World(tmp_path)
+    dog = world.dog()
+    for second in (0, 30, 59):
+        write_inbox(tmp_path / "watchdog", clock_at(9, 5, second), [])
+        dog.step(clock_at(9, 5, second))
+    assert world.alerts == []
+    write_inbox(tmp_path / "watchdog", clock_at(9, 6, 0), [])
+    dog.step(clock_at(9, 6, 0))  # 滿 60 秒還是沒心跳 → 出事
+    assert len(world.alerts) == 1

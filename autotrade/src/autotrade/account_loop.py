@@ -32,8 +32,20 @@ class AccountWatch:
     numbers: dict[str, float] | None = None
     open_lots: int | None = None
     checked_at: datetime | None = None
+    # 借用別支程式已經登入的連線（真單時的看門程式，A-026／D-238）：不自己登入登出，帳號由外面給。
+    # 元大這個帳號同時最多兩條登入（2026-12-04 實測，第三條回 -101），真單開著時交易程式與看門程式就佔滿了。
+    shared: bool = False
 
     def _query(self) -> None:
+        if self.shared:
+            if self.account is None:
+                raise VerifyRefused("借用的連線要先給帳號")
+            numbers = parse_equity(self.link.equity(self.account, self.cfg.wait_s)[1])
+            self.open_lots = parse_open_lots(
+                self.link.open_position(self.account, self.cfg.wait_s)[1]
+            )
+            self.numbers, self.checked_at = numbers, self.clock()
+            return
         user_id, password = self.credentials
         logon = self.link.logon(
             user_id, password, self.cfg.host, self.cfg.port, self.cfg.logon_timeout_s

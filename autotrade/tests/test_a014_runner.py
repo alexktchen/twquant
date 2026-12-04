@@ -371,7 +371,8 @@ def test_ac3_waits_for_the_command_relay_at_startup_before_raising_the_alarm(
 
 def test_ac3_refuses_live_mode_and_missing_sections(tmp_path: Path) -> None:
     rig = Rig(tmp_path, FakeClock(at(8, 44, 50)))
-    with pytest.raises(ConfigError, match="只跑模擬"):
+    # 真單設定檔沒有配元大券商：不跑（D-238 起真單要由外面建好元大券商交進來）
+    with pytest.raises(ConfigError, match="要配元大券商"):
         rig.runner(replace(small_cfg(), mode="live")).run()
     with pytest.raises(ConfigError, match=r"\[control\]"):
         rig.runner(replace(small_cfg(), control=None)).run()
