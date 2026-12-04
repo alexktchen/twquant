@@ -47,3 +47,13 @@ test('AC6 餘額不帶正號（不是損益）', () => {
   assert.equal(amount(0), '0 元')
   assert.equal(amount(-1234.4), '-1,234 元')
 })
+
+test('AC8 交易設定：回應多一欄 settings，表的定義跟交易系統一字不差', async () => {
+  const { SETTINGS_DDL } = await import('../functions/_lib/autotrade_settings.ts')
+  const body = '{"sim":{"schema":1,"mode":"sim","ok":true,"daily_loss_limit_twd":5001}}'
+  assert.equal(JSON.parse(envelope([], null, null, null, null, body)).settings.sim.daily_loss_limit_twd, 5001)
+  assert.deepEqual(JSON.parse(envelope([], null, null, null, null, null)).settings, {})
+  assert.equal('settings' in JSON.parse(envelope([], null, null, null, null)), false)
+  const py = readFileSync(new URL('../../src/autotrade/settings_sync.py', import.meta.url), 'utf8').replace(/"\s*\n\s*"/g, '')
+  for (const statement of SETTINGS_DDL) assert.ok(py.includes(`"${statement}"`), statement)
+})

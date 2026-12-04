@@ -187,6 +187,17 @@ fn set_product(state: State<'_, Shared>, product: String) -> Result<String, Stri
     Ok(product.label().to_string())
 }
 
+/// 改每日虧損上限（AC16）：寫進交易設定檔，交易程式在跑就請它照新的重開。回傳寫進去的數字。
+#[tauri::command]
+fn set_loss_limit(state: State<'_, Shared>, value: i64) -> Result<i64, String> {
+    let mut guard = lock(&state);
+    let inner = &mut *guard;
+    inner
+        .shell
+        .set_loss_limit(value, &mut inner.host, unix_now())?;
+    Ok(value)
+}
+
 #[tauri::command]
 fn set_autostart(app: AppHandle, on: bool) -> Result<bool, String> {
     let manager = app.autolaunch();
@@ -392,6 +403,7 @@ pub fn run(autostarted: bool) {
             start_agent,
             stop_agent,
             set_product,
+            set_loss_limit,
             set_autostart,
             open_place,
             quit_app

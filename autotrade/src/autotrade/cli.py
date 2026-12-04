@@ -9,7 +9,7 @@ import sys
 import time as time_module
 import tomllib
 from collections.abc import Callable, Sequence
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from autotrade.account_loop import AccountWatch
@@ -17,9 +17,11 @@ from autotrade.account_loop import run as run_account_loop
 from autotrade.agent import WATCHDOG_DIR, AgentSetup, Supervisor, day_plan
 from autotrade.agent import run as run_supervisor
 from autotrade.bell import PgBell, open_bell
+from autotrade.broker.base import Broker
 from autotrade.broker.sim import SimBroker
 from autotrade.broker.yuanta import YuantaFormatError
 from autotrade.broker.yuanta_link import YuantaLinkError, open_link
+from autotrade.broker.yuanta_live import LinkWatch, YuantaBroker
 from autotrade.config import Config, ConfigError, load_config
 from autotrade.control import FileControl
 from autotrade.delivery import (
@@ -48,7 +50,7 @@ from autotrade.feed.recorded import read_recorded_day
 from autotrade.feed.replay import read_taifex_day
 from autotrade.jobs import TICKS_NAME
 from autotrade.journal import Journal, read_journal
-from autotrade.model import TAIPEI
+from autotrade.model import TAIPEI, front_month_code
 from autotrade.notify import Channel, Level, Message, Notifier, Report, sample, where_of
 from autotrade.relay import RELAY_NAMES, Relay, open_pg, run
 from autotrade.runner import Runner, paced_clock, wall_clock
@@ -62,6 +64,7 @@ from autotrade.yuanta_verify import (
     ENV_PASSWORD,
     VerifyRefused,
     last_trade,
+    pick_account,
     run_verify,
     summary,
 )
@@ -288,6 +291,7 @@ def run_relay(
     bell_port: int | None = None,
     bus: bool = False,
     account: Path | None = None,
+    publish_settings: bool = False,
 ) -> None:
     """跑中繼程式：資料庫 ↔ 本機資料夾裡的指令檔與回報檔。跟交易程式是不同的程序。
 
@@ -320,6 +324,8 @@ def run_relay(
             db.ensure_bus()  # 訊息匯流排（A-019）
         if account is not None:
             db.ensure_account()  # 元大帳戶的餘額（A-026）
+        if publish_settings:
+            db.ensure_settings()  # 交易設定同步到網站（A-027）
         if doorbell is not None:
             db.ensure_bell()  # 建表的時候順便把門鈴的觸發器建好
             if bus:
@@ -336,6 +342,8 @@ def run_relay(
         bus=db if bus else None,
         account=account,
         accounts=None if account is None else db,
+        settings=config if publish_settings else None,
+        settings_db=db if publish_settings else None,
     )
     try:
         run(relay, once=once, bell=doorbell)
@@ -396,6 +404,13 @@ def run_trade(
         if notify is not None
         else None
     )
+    live_broker: Broker | None = None
+    link_step: Callable[[Engine, datetime], None] | None = None
+    if cfg.mode == "live":
+        if play is not None:
+            raise ValueError("真單不能回放")
+        # _keep 要留著：放掉了元件的事件就收不到
+        live_broker, link_step, _keep = open_live_broker(cfg, env_file, print)
     runner = Runner(
         cfg,
         build_strategy(strategy, cfg, ms_repo),
@@ -411,8 +426,53 @@ def run_trade(
         status_every_s=every,
         standby_at_start=agent and cfg.agent is not None and not cfg.agent.arm_at_open,
         stay_listening=agent,
+        broker=live_broker,
+        link_step=link_step,
     )
     return 0 if runner.run().ok else 1
+
+
+def open_live_broker(
+    cfg: Config, env_file: Path | None, say: Callable[[str], None]
+) -> tuple[Broker, Callable[[Engine, datetime], None], tuple[object, ...]]:
+    """真單（A-009）：登入元大、挑期貨帳號，建好元大券商與連線看守。**之後送出的委託都是真的。**
+
+    主機、連接埠、登入逾時、查詢逾時與帳號末碼用 [account] 那一段；斷線後隔 [agent] restart_wait_max_s 秒重新登入一次。
+    """
+    if cfg.yuanta is None or cfg.yuanta.dry_run:
+        raise ConfigError("真單要有 [yuanta]，而且 dry_run = false")
+    if cfg.account is None or cfg.agent is None:
+        raise ConfigError("真單要有 [account]（元大的主機、連接埠、帳號）與 [agent]")
+    leave_repo()
+    env = read_env((ENV_ID, ENV_PASSWORD), env_file)
+    missing = [name for name in (ENV_ID, ENV_PASSWORD) if name not in env]
+    if missing:
+        raise ConfigError(f"環境變數沒有設定：{'、'.join(missing)}（可以用 --env-file 指到 .env）")
+    acc = cfg.account
+    credentials = (env[ENV_ID], env[ENV_PASSWORD])
+    opened = open_link()
+    logon = opened.link.logon(*credentials, acc.host, acc.port, acc.logon_timeout_s)
+    account = pick_account(logon.accounts, acc.account)
+    broker = YuantaBroker(
+        opened.link,
+        cfg.yuanta,
+        account,
+        cfg.contract.symbol,
+        acc.wait_s,
+        lambda: datetime.now(TAIPEI),
+        say,
+    )
+    watch = LinkWatch(
+        opened.link,
+        credentials,
+        acc.host,
+        acc.port,
+        acc.logon_timeout_s,
+        cfg.agent.restart_wait_max_s,
+        say,
+    )
+    say(f"真單：已登入元大，帳號末碼 {account.number[-3:]}。之後送出的委託都是真的。")
+    return broker, watch.step, opened.keep
 
 
 def open_alerter(
@@ -499,6 +559,8 @@ def run_agent(
     env_file: Path | None,
     bell_port: int | None,
     notify: str | None,
+    quote_exe: Path | None = None,
+    live_config: Path | None = None,
 ) -> int:
     """跑常駐的交易 agent（A-019）：行情中繼、指令中繼、交易程式、看門程式一起開，一直顧著。"""
     cfg = load_config(config)
@@ -522,7 +584,18 @@ def run_agent(
         bell_port=bell_port,
         notify=notify,
         account=cfg.account is not None,
+        quote_exe=quote_exe if cfg.yuanta_quote is not None else None,
+        live_config=None if live_config is None else live_config.resolve(),
     )
+    if live_config is not None:
+        # 先讀一次：真單設定檔不合格（例如送出的開關還關著）就整個 agent 不開，不要開到一半才發現
+        live_cfg = load_config(live_config)
+        if live_cfg.mode != "live":
+            raise ConfigError(f"live_config 指到的不是真單設定檔（mode = {live_cfg.mode!r}）")
+        if quote_exe is None:
+            raise ConfigError("真單要看元大行情：啟動設定檔要有 quote_exe")
+    if quote_exe is not None and not quote_exe.is_file():
+        raise ConfigError(f"找不到元大行情程式：{quote_exe}")
     agent_cfg, session_end = cfg.agent, cfg.session.end
     supervisor = Supervisor(
         agent_cfg,
@@ -566,6 +639,8 @@ LAUNCH_PATHS = (
     "dir",
     "ms_repo",
     "env_file",
+    "quote_exe",
+    "live_config",
 )  # 這幾項是路徑：相對的話，相對於設定檔所在的資料夾
 LAUNCH_NEEDED = ("config", "dir", "strategy", "dsn_env")
 
@@ -578,7 +653,16 @@ def read_launch(file: Path) -> dict[str, object]:
         raw = tomllib.loads(file.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"啟動設定檔 {file} 的格式不對：{exc}") from exc
-    known = {*LAUNCH_NEEDED, "ms_repo", "env_file", "ticks_dsn_env", "bell_port", "notify"}
+    known = {
+        *LAUNCH_NEEDED,
+        "ms_repo",
+        "env_file",
+        "ticks_dsn_env",
+        "bell_port",
+        "notify",
+        "quote_exe",
+        "live_config",
+    }
     extra = sorted(set(raw) - known)
     if extra:
         raise ConfigError(f"啟動設定檔 {file} 有不認得的項目：{extra}")
@@ -611,6 +695,7 @@ def run_launch(file: Path | None) -> int:
     assert isinstance(base, Path) and isinstance(args["config"], Path)
     base.mkdir(parents=True, exist_ok=True)  # 第一次開：資料夾還沒有就建
     ms_repo, env_file, port = args.get("ms_repo"), args.get("env_file"), args.get("bell_port")
+    quote_exe, live_config = args.get("quote_exe"), args.get("live_config")
     return run_agent(
         args["config"],
         base,
@@ -621,6 +706,10 @@ def run_launch(file: Path | None) -> int:
         env_file if isinstance(env_file, Path) else None,
         port if isinstance(port, int) else None,
         None if args.get("notify") is None else str(args["notify"]),
+        # 元大行情（A-008）：啟動設定檔有寫才帶
+        **({"quote_exe": quote_exe} if isinstance(quote_exe, Path) else {}),
+        # 真單（A-009）：啟動設定檔有寫才帶
+        **({"live_config": live_config} if isinstance(live_config, Path) else {}),
     )
 
 
@@ -669,14 +758,7 @@ def run_account(config: Path, out: Path, env_file: Path | None, once: bool) -> i
         raise ConfigError("設定檔沒有 [account]")
     if not out.parent.is_dir():
         raise FileNotFoundError(f"資料夾不存在：{out.parent}")
-    if is_frozen():
-        # 安裝好的版本是 agent 開的，工作資料夾是紀錄資料夾（可能在程式庫底下）：換到安裝資料夾裡專用的子資料夾，
-        # 元大元件在執行的資料夾寫的記錄檔就留在那裡
-        home = Path(sys.executable).resolve().parent / YUANTA_WORKDIR
-        home.mkdir(exist_ok=True)
-        os.chdir(home)
-    if inside_repo(Path.cwd()):
-        raise ConfigError("請在程式庫以外的資料夾跑（元大的元件會在執行的資料夾寫記錄檔）")
+    leave_repo()
     env = read_env((ENV_ID, ENV_PASSWORD), env_file)
     missing = [name for name in (ENV_ID, ENV_PASSWORD) if name not in env]
     if missing:
@@ -696,6 +778,87 @@ def run_account(config: Path, out: Path, env_file: Path | None, once: bool) -> i
         run_account_loop(watch, once=once, say=lambda text: print(text, flush=True))
     except KeyboardInterrupt:
         print("帳戶餘額停止")
+    return 0
+
+
+def leave_repo() -> None:
+    """要開元大元件之前：打包好的版本換到安裝資料夾裡專用的子資料夾；最後還在程式庫裡面就拒絕。
+
+    agent 開子程序時的工作資料夾是紀錄資料夾（可能在程式庫底下），元大的元件會在執行的資料夾寫記錄檔。
+    """
+    if is_frozen():
+        home = Path(sys.executable).resolve().parent / YUANTA_WORKDIR
+        home.mkdir(exist_ok=True)
+        os.chdir(home)
+    if inside_repo(Path.cwd()):
+        raise ConfigError("請在程式庫以外的資料夾跑（元大的元件會在執行的資料夾寫記錄檔）")
+
+
+def run_yuanta_ticks(config: Path, out: Path, env_file: Path | None, seconds: float | None) -> int:
+    """元大行情（A-008）：登入行情主機、訂閱近月，把逐筆接到 out 後面，跟到這一盤結束。只收行情，不下單。
+
+    要用 32 位元的 Python（行情元件是 32 位元）。seconds：只跑這麼久（試的時候用）。
+    兩盤之間回 0；連線斷了、太久沒有報價丟例外（回非 0），由 agent 重開。
+    """
+    from autotrade.feed.yuanta_quote import TickMaker
+    from autotrade.feed.yuanta_quote_link import next_session_start, open_feed, session_at
+    from autotrade.feed.yuanta_quote_link import run as run_quote
+
+    cfg = load_config(config)
+    if cfg.yuanta is None or cfg.yuanta_quote is None:
+        raise ConfigError("設定檔要有 [yuanta] 與 [yuanta_quote]")
+    if not out.parent.is_dir():
+        raise FileNotFoundError(f"資料夾不存在：{out.parent}")
+    leave_repo()
+    env = read_env((ENV_ID, ENV_PASSWORD), env_file)
+    missing = [name for name in (ENV_ID, ENV_PASSWORD) if name not in env]
+    if missing:
+        raise ConfigError(f"環境變數沒有設定：{'、'.join(missing)}（可以用 --env-file 指到 .env）")
+    now = datetime.now(TAIPEI)
+    session = session_at(now, cfg.yuanta_quote)
+    if session is None:
+        if seconds is not None:
+            print(f"{now:%H:%M:%S} 現在兩盤之間，沒有行情要收", flush=True)
+            return 0
+        # agent 開的：等到下一盤開始再連（結束的話 agent 會一直重開）
+        start = next_session_start(now, cfg.yuanta_quote)
+        print(f"{now:%H:%M:%S} 現在兩盤之間，等到 {start:%m-%d %H:%M} 再連元大行情", flush=True)
+        while datetime.now(TAIPEI) < start:
+            time_module.sleep(
+                min(
+                    cfg.yuanta_quote.poll_s * 30,
+                    (start - datetime.now(TAIPEI)).total_seconds() + 0.5,
+                )
+            )
+        now = datetime.now(TAIPEI)
+        session = session_at(now, cfg.yuanta_quote)
+        if session is None:
+            raise YuantaLinkError(f"等到 {start:%H:%M} 還不在任何一盤裡（設定檔的時間不對？）")
+    symbol = front_month_code(cfg.yuanta.product, now.date())
+    feed, _keep = open_feed(out, lambda text: print(text, flush=True))
+    feed.logon(
+        env[ENV_ID],
+        env[ENV_PASSWORD],
+        cfg.yuanta_quote.host,
+        session,
+        cfg.yuanta_quote.logon_timeout_s,
+    )
+    feed.subscribe(symbol, session)
+    print(
+        f"{now:%H:%M:%S} 元大行情：{session.name} {symbol} → {out}（只收行情，不下單；到 {session.ends:%m-%d %H:%M}）",
+        flush=True,
+    )
+    stop_at = None if seconds is None else now + timedelta(seconds=seconds)
+    run_quote(
+        feed,
+        TickMaker(symbol),
+        session,
+        cfg.yuanta_quote.stale_s,
+        cfg.yuanta_quote.poll_s,
+        lambda: datetime.now(TAIPEI),
+        stop_at,
+    )
+    print(f"{datetime.now(TAIPEI):%H:%M:%S} 元大行情結束：這次寫了 {feed.written} 筆", flush=True)
     return 0
 
 
@@ -982,6 +1145,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     relay.add_argument(
         "--account", type=Path, help="元大帳戶餘額的檔（account 指令寫的），有變就送上去"
     )
+    relay.add_argument(
+        "--publish-settings", action="store_true", help="交易設定檔一變就把重點送上網站（A-027）"
+    )
     relay.add_argument("--config", type=Path, required=True)
     relay.add_argument("--dir", type=Path, required=True, help="跟交易程式共用的資料夾（絕對路徑）")
     relay.add_argument(
@@ -1117,6 +1283,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     admin.add_argument("--port", type=int, default=8765)
     admin.add_argument("--no-open", action="store_true", help="不要自動打開瀏覽器")
+    quote = sub.add_parser(
+        "yuanta-ticks",
+        help="元大行情：登入行情主機、訂閱近月，把逐筆寫成檔（只收行情；要 32 位元的 Python）",
+    )
+    quote.add_argument("--config", type=Path, required=True)
+    quote.add_argument("--out", type=Path, required=True, help="逐筆檔寫到哪（絕對路徑；接在後面）")
+    quote.add_argument("--env-file", type=Path, help="從這個 .env 讀元大的登入資訊")
+    quote.add_argument("--seconds", type=float, help="只跑這麼久（試的時候用）")
     account = sub.add_parser(
         "account", help="元大帳戶的餘額：定時登入查權益數與未平倉，寫成檔案（只查詢，不下單）"
     )
@@ -1260,8 +1434,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             bell_port=args.bell_port,
             bus=args.bus,
             account=args.account,
+            publish_settings=args.publish_settings,
         )
         return 0
+    if args.command == "yuanta-ticks":
+        return run_yuanta_ticks(args.config, args.out, args.env_file, args.seconds)
     if args.command == "account":
         return run_account(args.config, args.out, args.env_file, args.once)
     if args.command == "yuanta-verify":

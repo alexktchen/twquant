@@ -6,6 +6,7 @@ import { admit } from '../../_lib/access'
 import { fail, guarded, type Env } from '../../_lib/db'
 import { AUTOTRADE_DAYS_LIMIT, controlView, envelope, modeOk, taipeiToday, type AutotradeDayRow } from '../../_lib/autotrade'
 import { accountView } from '../../_lib/autotrade_account'
+import { settingsView } from '../../_lib/autotrade_settings'
 import { busView, withBus } from '../../_lib/autotrade_bus'
 import { requestsView } from '../../_lib/autotrade_remote'
 import { dayOk, rawJson, readRows } from '../../_lib/http'
@@ -34,7 +35,9 @@ const handle: PagesFunction<Env> = async ({ request, env }) => {
     const bus = await readRows(() => busView(db, taipeiToday(Date.now())))
     // 元大帳戶的餘額（A-026）：跟看哪個分頁無關；表還沒建就是 null
     const account = await readRows(() => accountView(db))
-    return rawJson(envelope(days, rows[0]?.body ?? null, control[0] ?? null, withBus(remote[0] ?? null, bus[0] ?? null), account[0]?.body ?? null))
+    // 交易設定（A-027）：兩種模式都回，頁面看哪個分頁用哪一份
+    const settings = await readRows(() => settingsView(db))
+    return rawJson(envelope(days, rows[0]?.body ?? null, control[0] ?? null, withBus(remote[0] ?? null, bus[0] ?? null), account[0]?.body ?? null, settings[0]?.body ?? null))
   })
 }
 

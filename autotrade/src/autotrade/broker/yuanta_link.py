@@ -289,14 +289,16 @@ def pump_messages(done: Callable[[], bool], timeout_s: float) -> bool:
     ]
     msg = wintypes.MSG()
     deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        if done():
-            return True
+    while True:
+        # 先把已經到的訊息處理完再看 done()：timeout 0 也會處理一輪（交易程式每筆行情來時就是這樣用）
         while user32.PeekMessageW(byref(msg), None, 0, 0, PM_REMOVE):
             user32.TranslateMessage(byref(msg))
             user32.DispatchMessageW(byref(msg))
+        if done():
+            return True
+        if time.monotonic() >= deadline:
+            return False
         user32.MsgWaitForMultipleObjects(0, None, False, PUMP_WAIT_MS, QS_ALLINPUT)
-    return done()
 
 
 @dataclass
@@ -307,8 +309,11 @@ class OpenedLink:
     keep: tuple[object, ...]
 
 
-def open_link() -> OpenedLink:
-    """在一個看不見的視窗裡建立元大下單元件並接上事件。只建立，不連線、不登入。"""
+def host_control(progid: str, install_hint: str, events: object) -> tuple[Any, tuple[object, ...]]:
+    """在一個看不見的視窗裡建立一個元大的 ActiveX 元件並接上事件；回傳（元件、一定要留著的那幾樣東西）。
+
+    元大的元件（下單、行情）都要掛在視窗上才會動，也都要靠完整的視窗訊息迴圈推進（pump_messages）。
+    """
     if sys.platform != "win32":
         raise YuantaLinkError("元大的元件只能在 Windows 上跑")
     import ctypes
@@ -323,11 +328,9 @@ def open_link() -> OpenedLink:
 
     comtypes.CoInitialize()
     try:
-        GUID.from_progid(PROGID)
+        GUID.from_progid(progid)
     except OSError as exc:
-        raise YuantaLinkError(
-            f"找不到元件 {PROGID}。請用系統管理員執行 C:\\Yuanta\\API_x64\\install_YTFutOrdAP64.bat"
-        ) from exc
+        raise YuantaLinkError(f"找不到元件 {progid}。{install_hint}") from exc
     user32 = ctypes.windll.user32
     user32.CreateWindowExW.restype = wintypes.HWND
     user32.CreateWindowExW.argtypes = [
@@ -363,13 +366,21 @@ def open_link() -> OpenedLink:
     control = POINTER(IUnknown)()
     try:
         atl.AtlAxCreateControlEx(
-            PROGID, hwnd, None, byref(container), byref(control), byref(GUID()), POINTER(IUnknown)()
+            progid, hwnd, None, byref(container), byref(control), byref(GUID()), POINTER(IUnknown)()
         )
     except OSError as exc:
         raise YuantaLinkError(f"元件建立失敗：{exc}") from exc
     if not control:
         raise YuantaLinkError("元件建立失敗：沒有拿到元件")
-    ord_ctrl = GetBestInterface(control)
+    ctrl = GetBestInterface(control)
+    connection = GetEvents(ctrl, events)
+    return ctrl, (connection, container, control)
+
+
+def open_link() -> OpenedLink:
+    """在一個看不見的視窗裡建立元大下單元件並接上事件。只建立，不連線、不登入。"""
     inbox = Inbox()
-    connection = GetEvents(ord_ctrl, inbox)
-    return OpenedLink(YuantaLink(ord_ctrl, inbox, pump_messages), (connection, container, control))
+    ord_ctrl, keep = host_control(
+        PROGID, "請用系統管理員執行 C:\\Yuanta\\API_x64\\install_YTFutOrdAP64.bat", inbox
+    )
+    return OpenedLink(YuantaLink(ord_ctrl, inbox, pump_messages), keep)

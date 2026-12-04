@@ -194,6 +194,14 @@
     $("btn-stop").disabled = !snap.agent.can_stop;
     running = snap.agent.can_stop;
     productNow = snap.product_label;
+    if (!lossLimitTyping && document.activeElement !== $("loss-limit")) {
+      $("loss-limit").value = String(snap.loss_limit === null ? snap.loss_limit_default : Math.round(snap.loss_limit));
+    }
+    $("loss-limit-note").textContent = snap.loss_limit_error
+      ? snap.loss_limit_error
+      : snap.loss_limit === null
+        ? "還沒設定（框裡是預設值，按「儲存」才會寫進去）。當天虧到這個金額就停手、平倉。"
+        : "當天虧到這個金額就停手、平倉，當天不再進場。";
     $("product-now").textContent = snap.product_label;
     document.querySelectorAll("[data-product]").forEach((button) => {
       const on = button.dataset.product === snap.product_label;
@@ -305,6 +313,34 @@
         showProblem(String(error));
       }
     });
+  });
+
+  // 每日虧損上限（AC16）
+  let lossLimitTyping = false;
+  $("loss-limit").addEventListener("input", () => {
+    lossLimitTyping = true;
+  });
+  $("btn-loss-limit").addEventListener("click", async () => {
+    const value = Math.round(Number($("loss-limit").value));
+    if (!Number.isFinite(value) || value <= 0) {
+      showProblem("每日虧損上限要是大於 0 的整數（元）");
+      return;
+    }
+    if (running) {
+      const sure = await ask(
+        "每日虧損上限改成 " + value.toLocaleString("zh-TW") + " 元？",
+        "交易程式會先收尾、再照新的上限重開（大約十幾秒）。",
+        "改成 " + value.toLocaleString("zh-TW") + " 元",
+      );
+      if (!sure) return;
+    }
+    try {
+      await invoke("set_loss_limit", { value });
+      lossLimitTyping = false;
+      await refresh();
+    } catch (error) {
+      showProblem(String(error));
+    }
   });
 
   $("autostart").addEventListener("change", async (event) => {

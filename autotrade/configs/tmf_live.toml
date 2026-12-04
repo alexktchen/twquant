@@ -1,0 +1,145 @@
+# 微台（TMF）真單設定（A-009）。**這份設定的委託會真的送到元大。**
+# 現在故意讀不進來：[yuanta] dry_run = false 程式還不接受（D-233：等遠價單驗證）。
+# 要用時在 agent 的 launch.toml 加 live_config = "configs/tmf_live.toml"；agent 會在當天資料夾的 live 底下多開一支真單交易程式。
+# 跟模擬那份的差別只有：mode、[yuanta] dry_run、檔頭這幾行。其他（風控、策略、時間）要跟模擬那份一樣，改一份就要改另一份。
+mode = "live"
+
+[contract]
+symbol = "TMF"
+point_value = 10.0       # 微型臺指一點 10 元
+commission_twd = 15.0    # 每口單邊手續費：先跟現有模擬單一樣用 15 元；待使用者填元大實際費率
+tax_rate = 0.00002       # 期交稅：契約價值的十萬分之二
+
+[risk]
+min_position = 0         # 只做多
+max_position = 1         # 最多 1 口
+max_order_qty = 1
+max_entries_per_day = 6  # 系統的保險；動能順勢原版自己一天最多進場 2 次
+entry_start = "08:45:00"
+entry_end = "13:00:00"   # 原版 13:00 清倉，之後不進場
+max_quote_age_s = 5.0
+force_flat_time = "13:30:00"  # 原版 13:00 自己清倉；這是系統的最後防線
+order_timeout_s = 10.0
+daily_loss_limit_twd = 5000.0   # 每日虧損上限（元）：使用者 2026-12-04 定的預設（D-237），在桌面程式上可以改
+# 期貨商對程式交易的要求（SPEC A-010、D-223）。真單四項都要設，沒設會拒絕啟動。
+max_orders_per_minute = 10           # 一分鐘內最多送幾筆委託（含平倉）；到了就暫停送單、要人工解除。數字是 AI 先填的
+max_consecutive_broker_rejects = 3   # 連續被券商拒絕幾筆就暫停送單、要人工解除。數字是 AI 先填的
+position_stop_loss_twd = 3000.0   # 單一部位未實現虧損到這個金額就由系統平倉（策略自己另有停損）：使用者 2026-12-04 定的（D-237）
+
+[session]
+start = "08:45:00"
+end = "13:45:00"
+
+[sim]
+latency_s = 0.5          # 跟現有模擬單同一個假設：訊號後 0.5 秒的第一筆成交
+slippage_points = 1.0    # 市價單每邊滑 1 點
+
+[export]
+max_events = 30                  # 給網站的「今日大事」最多留幾則（留最新的）
+
+[control]
+poll_s = 2.0                     # 遠端緊急停止：每幾秒讀一次停止指令（真單一定要有這一塊）
+flatten_timeout_s = 20.0         # 停止後這麼久還沒確認平掉，就回報「要人處理」
+stale_s = 10.0                   # 指令檔超過這麼久沒更新，就當成遠端停止這條路斷了
+
+# 常駐的交易 agent（SPEC A-019、D-231）。數字是 AI 先填的，可以改。
+[agent]
+arm_at_open = false              # false＝每天從待命開始，要按「啟動」才交易；真單不准設 true
+trader_start = "00:01:00"        # 每天幾點把交易的那一半開起來（要早於開盤）；半夜一過就開，整天都叫得動
+restart_wait_s = 2.0             # 哪一支程序自己結束了，等幾秒重開（之後每次加倍）
+restart_wait_max_s = 60.0        # 重開的間隔最長到幾秒
+steady_s = 120.0                 # 一支程序活過這麼久，重開的間隔就從頭算
+record_late_s = 120.0            # 漏錄檢查（A-024）：開盤後這麼久還沒有第一筆就算開頭漏了；開盤、收盤後也是隔這麼久做檢查
+record_gap_s = 120.0             # 漏錄檢查：盤中兩筆之間隔超過這麼久就算中間漏了（兩個都拿掉＝不檢查）。數字是 AI 先填的
+
+# 元大下單（SPEC A-009）。現在只有乾跑：模擬照跑，每一筆委託多講一行「真單會這樣送到元大」，不送出任何東西。
+# 拿掉這一段＝不講。帳號不放這裡（登入後元件會給）。數字是 AI 先填的，上真單前要跟營業員確認。
+[yuanta]
+product = "TMF"                  # 元大的商品代號前三碼；月份由程式照日期接上（例 TMFL6＝2026 年 12 月）。微台的代碼還沒向元大實測
+offset = ""                      # 新平倉：""＝自動、"0"＝新倉、"1"＝平倉、"2"＝當沖
+market_type = "P"                # 市價單用哪一種：M＝市價、P＝一定範圍市價
+market_cond = "I"                # 市價單的委託條件：I＝IOC、F＝FOK（元大規定市價不能用 ROD）
+limit_cond = "R"                 # 限價單的委託條件：R＝ROD、I＝IOC、F＝FOK
+dry_run = false                  # 真單：真的送出。程式現在還不接受（D-233），會拒絕啟動
+
+# 元大國內行情（SPEC A-008、D-236）：`yuanta-ticks` 登入行情主機、訂閱近月、把逐筆寫成跟富邦行情中繼一樣的檔。只收行情。
+# 要用 32 位元的 Python，元件用 2.1.2.9 版（2.1.2.10 要的 83／446 埠從這台連不到）。埠與盤別代號是 2026-12-03 實測的。
+[yuanta_quote]
+host = "apiquote.yuantafutures.com.tw"
+day_port = "443"
+day_req_type = 1                 # 盤別代號：1＝日盤
+night_port = "442"
+night_req_type = 2               # 2＝夜盤
+day_start = "08:44:00"           # 日盤開盤 08:45，提早一分鐘連（太早連會因為沒有報價被當成斷線）
+day_end = "13:45:30"             # 日盤收盤 13:45，收完 30 秒就斷（收盤後沒有報價，等久了會被當成斷線）
+night_start = "14:59:00"         # 夜盤 15:00 開，提早一分鐘連
+night_end = "05:00:30"           # 夜盤隔天 05:00 收，收完 30 秒就斷
+logon_timeout_s = 20.0
+stale_s = 60.0                   # 盤中這麼久沒有任何報價就當成斷線（結束讓 agent 重開）。數字是 AI 先填的
+poll_s = 1.0
+
+# 元大驗證指令（SPEC A-009 第二段、D-233）：`yuanta-verify` 在正式帳戶掛 1 口很遠的買進限價單、收回報、刪掉。
+# 只有那支指令會讀這一段，而且要本人在鍵盤上確認才送；自動交易不看這裡。數字是 AI 先填的。
+[yuanta_verify]
+host = "api.yuantafutures.com.tw"  # 元大下單的正式主機
+port = "443"
+far_pct = 0.05                   # 買進限價比最新成交價低 5%（要小於每日漲跌幅上限 10%，不然會被交易所退回）
+min_far_pct = 0.03               # 送出前再看一次行情：限價離最新成交價不到 3% 就不送
+fresh_s = 30.0                   # 富邦錄的最後一筆行情比這個舊就不送（所以只能在日盤、行情有在錄的時候跑）
+price_tick = 1.0                 # 委託價的最小跳動點
+logon_timeout_s = 30.0           # 登入最多等幾秒
+wait_s = 20.0                    # 之後每一步（回報、查詢）最多等幾秒
+
+# 元大帳戶的餘額（SPEC A-026）：agent 多開一支，定時登入元大查權益數與未平倉，網站與桌面程式顯示。只查詢，不下單。
+# 登入資訊從 .env 的 YUANTA_ID、YUANTA_PASSWORD 讀。拿掉這一段＝不查。數字是 AI 先填的。
+[account]
+host = "api.yuantafutures.com.tw"  # 元大下單的正式主機
+port = "443"
+every_s = 300.0                  # 多久查一次（每次都是登入→查→登出）
+logon_timeout_s = 30.0           # 登入最多等幾秒
+wait_s = 20.0                    # 每一個查詢最多等幾秒
+# account = "611"                # 期貨帳號不只一個時才要：用哪一個（帳號末幾碼）
+
+# 獨立看門程式（SPEC A-020）：出事就要交易程式停手、平倉，並發「要處理」的通知。數字是 AI 先填的。
+[watchdog]
+check_s = 2.0                    # 多久檢查一次
+heartbeat_stale_s = 60.0         # 盤中交易程式的心跳超過這麼久沒更新就算出事（要夠它重開並補完行情）
+tick_stale_s = 90.0              # 盤中行情超過這麼久沒有新的就算出事
+stop_grace_s = 10.0              # 收到遠端緊急停止後等主程式這麼久；它沒回報就由看門程式處理
+
+[momentum]
+eval_interval_s = 1.0            # 同現有模擬單：每秒評估一次
+market_refresh_s = 30.0
+expected_slippage_points = 1.0   # 同 sim.slippage_points
+contracts = 1
+
+# 手機通知（SPEC A-006、D-224）。金鑰與收件對象不放這裡，只放 .env：
+# AUTOTRADE_TELEGRAM_BOT_TOKEN（機器人的金鑰）、AUTOTRADE_TELEGRAM_CHAT_ID（收件代號）。
+# 真單一定要有這一段，而且 kinds 要包含成交與所有異常；下面的數字是 AI 先填的，可以改。
+[notify]
+channel = "telegram"
+name = "微台"                    # 通知裡怎麼稱呼這個商品
+# 要通知哪些事：成交、停手（含暫停送單）、解除、停損、部位修正、連線中斷與恢復、被券商拒絕、
+# 券商端有不認得的委託、被風控擋下、送出刪單（例如委託太久沒成交）、刪單完成、
+# 收到遠端緊急停止、遠端緊急停止到不了／恢復（A-011）。
+# 另有 order（每一筆送出的委託）預設不開：市價單一秒內就成交，成交通知講的是同一件事。
+kinds = ["fill", "halt", "release", "stop", "correction", "link", "broker_reject", "foreign_order", "reject", "cancel", "cancelled", "control", "control_link"]
+quiet_routine = true             # 一般通知（成交、解除、連線恢復）靜音送達；「注意」「要處理」一定會響
+throttle_s = 300.0               # 同一件事幾秒內不重複通知；超過的合併成一則，視窗空出來時送
+burst = 6                        # 同一類通知在 throttle_s 內最多即時送幾則（被擋下這類重複的事固定只送第一則）
+timeout_s = 5.0                  # 送一次最多等幾秒
+warn_after_attempts = 3          # 一則通知連續失敗幾次就留一筆紀錄（之後還是繼續試，直到送出去或程式結束）
+retry_wait_s = 2.0               # 每次重試前等幾秒
+queue_size = 200                 # 還沒送出的通知最多排幾則；滿了新的會被丟掉並留紀錄
+close_wait_s = 10.0              # 程式結束時最多等幾秒把還沒送的送完
+
+# 第二管道：網站 App（PWA）的推播（SPEC A-006 AC14～AC20、D-224 修訂）。Telegram 照舊收全部；
+# 這裡只收 min_level 以上的（預設只有「要處理」），點了打開網站的台指期分頁。
+# 用網站同一把 VAPID 私密金鑰（.env 的 TWQUANT_VAPID_PRIVATE_KEY）；裝置的訂閱用 tools/pull_push_subs.py 拉成本機檔案。
+[notify_push]
+min_level = "act"                # info＝全部、warn＝注意與要處理、act＝只有要處理
+url = "https://twquant.pages.dev/?tab=futures"
+ttl_s = 3600                     # 手機關機或沒網路時，推播服務最多替我們留 1 小時
+timeout_s = 10.0                 # 送一次最多等幾秒
+allowed_hosts = ["web.push.apple.com", "fcm.googleapis.com", "updates.push.services.mozilla.com", "notify.windows.com"]  # 同網站 configs/push.yaml
+subject = "https://twquant.pages.dev"  # 推播服務出問題時聯絡誰（跟網站一樣，用網址免得公開 email）

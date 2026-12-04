@@ -29,6 +29,7 @@ COND_TEXT = {"R": "當日有效", "I": "立即成交否則取消", "F": "全部�
 TS_ACCEPTED = frozenset({"01", "04", "11"})  # 委託收到、委託成功、已撮合未成交
 TS_REJECTED = frozenset({"05"})  # 委託失敗
 TS_CANCELLED = frozenset({"07", "09"})  # 全部取消、部份成交剩餘已取消
+TS_FILLED = frozenset({"06"})  # 全部成交：成交事件看成交回報，這裡只把委託標成結束
 REPORT_FIELDS = [
     "Omkt",
     "Mktt",
@@ -252,6 +253,21 @@ class ReportBook:
             raise YuantaFormatError(f"元大的委託流水號重複：{seq}")
         self._by_seq[seq] = _Sent(order_id)
 
+    def order_id_of(self, seq: str) -> str | None:
+        """元大的流水號是哪一筆我們的委託；不認得回 None。"""
+        sent = self._by_seq.get(seq)
+        return None if sent is None else sent.order_id
+
+    def working(self) -> frozenset[str]:
+        """送出去、還沒有結果（被拒、全部取消）的委託。成交完的不在這裡算——由回報的已取消／全部成交決定。"""
+        return frozenset(s.order_id for s in self._by_seq.values() if not s.done)
+
+    def mark_done(self, order_id: str) -> None:
+        """這一筆已經全部成交（由成交回報算出來的），不再算還在跑。"""
+        for sent in self._by_seq.values():
+            if sent.order_id == order_id:
+                sent.done = True
+
     def order_no(self, order_id: str) -> str:
         """那筆委託的元大委託書號（刪單要用）；還沒收到委託回報是空字串。"""
         return next((s.order_no for s in self._by_seq.values() if s.order_id == order_id), "")
@@ -279,6 +295,8 @@ class ReportBook:
         if code in TS_CANCELLED:
             sent.done = True
             events.append(Cancelled(sent.order_id, ts))
+        if code in TS_FILLED:
+            sent.done = True
         return events
 
     def on_deal(self, values: Sequence[str], symbol: str) -> list[BrokerEvent]:

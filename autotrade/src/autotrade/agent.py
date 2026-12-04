@@ -23,6 +23,8 @@ from autotrade.config import AgentConfig
 from autotrade.jobs import HEADLINE, STATUS_NAME, TICKS_NAME, Proc, Spawner, _end, popen
 from autotrade.model import TAIPEI, require_taipei
 
+LIVE_DIR = "live"  # 真單交易程式（A-009）的資料夾，在當天資料夾底下
+YUANTA_TICKS_NAME = "ticks_yuanta.csv"  # 元大行情（A-008）寫的逐筆檔；模擬照舊讀富邦的 ticks.csv
 WATCHDOG_DIR = "watchdog"  # 看門程式自己的指令檔與回報檔放在當天資料夾底下的這裡
 # 這幾支程序的紀錄整行抄到 agent 自己的視窗與 agent.log（A-024）：開始／停止交易、每一個遠端操作、成交、
 # 看門程式的處置都是它們印的。其他幾支只抄帶 HEADLINE 記號的那幾行（例：漏錄檢查）。
@@ -70,10 +72,14 @@ class AgentSetup:
     account: bool = (
         False  # 設定檔有 [account]：多開一支查元大帳戶餘額的（A-026），中繼程式也把它送上去
     )
+    # 元大行情（A-008）：32 位元的那支程式（打包好的 twquant-quote.exe，或 32 位元的 python.exe）；None＝不開
+    quote_exe: Path | None = None
+    # 真單（A-009）：真單的交易設定檔；有給就每天多開「真單交易程式」與它的指令中繼（在當天資料夾的 live 底下）
+    live_config: Path | None = None
 
 
 def day_plan(setup: AgentSetup, cfg: AgentConfig, session_end: time, day: date) -> DayPlan:
-    """那一天要開的五支程序（設定檔有 [account] 就六支）。資料夾沒有就建。"""
+    """那一天要開的五支程序（設定檔有 [account]、啟動設定有元大行情程式就再多開）。資料夾沒有就建。"""
     folder = setup.base / day.isoformat()
     (folder / WATCHDOG_DIR).mkdir(parents=True, exist_ok=True)
     head = (setup.python,) if setup.frozen else (setup.python, "-m", "autotrade")
@@ -83,11 +89,20 @@ def day_plan(setup: AgentSetup, cfg: AgentConfig, session_end: time, day: date) 
         ("--bell",) if setup.bell_port is None else ("--bell", "--bell-port", str(setup.bell_port))
     )
     ticks_file, status = folder / TICKS_NAME, folder / STATUS_NAME
+    # 有元大行情（A-008）的話，交易程式與看門程式改看元大的逐筆；富邦的照錄（漏錄檢查、研究、對照）
+    trader_ticks = ticks_file if setup.quote_exe is None else folder / YUANTA_TICKS_NAME
     relay = (*head, "relay", *config, "--dsn-env", setup.dsn_env, *env, *bell)
     run: tuple[str, ...] = (*head, "run", *config, "--dir", str(folder), "--agent")
-    run += ("--strategy", setup.strategy, "--ticks-file", str(ticks_file), "--status", str(status))
+    run += (
+        "--strategy",
+        setup.strategy,
+        "--ticks-file",
+        str(trader_ticks),
+        "--status",
+        str(status),
+    )
     watch: tuple[str, ...] = (*head, "watchdog", *config, "--dir", str(folder))
-    watch += ("--ticks-file", str(ticks_file), "--status", str(status))
+    watch += ("--ticks-file", str(trader_ticks), "--status", str(status))
     if setup.ms_repo is not None:
         run += ("--ms-repo", str(setup.ms_repo))
     if setup.notify is not None:
@@ -97,7 +112,7 @@ def day_plan(setup: AgentSetup, cfg: AgentConfig, session_end: time, day: date) 
     ticks: tuple[str, ...] = (*head, "ticks", *config, "--out", str(ticks_file))
     ticks = (*ticks, "--day", day.isoformat(), "--dsn-env", setup.ticks_dsn_env, *env)
     main_relay = (*relay, "--dir", str(folder), "--status", str(status))
-    main_relay = (*main_relay, "--bus", "--consumer", setup.mode)
+    main_relay = (*main_relay, "--publish-settings", "--bus", "--consumer", setup.mode)
     account_file = folder / ACCOUNT_NAME
     if setup.account:
         main_relay = (*main_relay, "--account", str(account_file))
@@ -112,6 +127,63 @@ def day_plan(setup: AgentSetup, cfg: AgentConfig, session_end: time, day: date) 
     if setup.account:
         account = (*head, "account", *config, "--out", str(account_file), *env)
         children = (*children, Child("account", account))
+    if setup.live_config is not None:
+        live = folder / LIVE_DIR
+        live.mkdir(exist_ok=True)
+        live_status = live / STATUS_NAME
+        live_conf = ("--config", str(setup.live_config))
+        live_relay = (*head, "relay", *live_conf, "--dsn-env", setup.dsn_env, *env, *bell)
+        live_relay = (
+            *live_relay,
+            "--dir",
+            str(live),
+            "--status",
+            str(live_status),
+            "--bus",
+            "--consumer",
+            "live",
+            "--publish-settings",
+        )
+        live_run: tuple[str, ...] = (*head, "run", *live_conf, "--dir", str(live), "--agent")
+        live_run += (
+            "--strategy",
+            setup.strategy,
+            "--ticks-file",
+            str(trader_ticks),
+            "--status",
+            str(live_status),
+        )
+        if setup.ms_repo is not None:
+            live_run += ("--ms-repo", str(setup.ms_repo))
+        if setup.notify is not None:
+            live_run += ("--notify", setup.notify, "--notify-log", str(live / "notify_failed.log"))
+        live_run += env  # 登入元大要讀 .env 的帳密
+        children = (
+            *children,
+            Child("relay_live", live_relay),
+            Child(
+                "run_live",
+                live_run,
+                not_before=cfg.trader_start,
+                done_ok=True,
+                not_after=session_end,
+            ),
+        )
+    if setup.quote_exe is not None:
+        exe = str(setup.quote_exe)
+        # 沒打包時給的是 32 位元的 python.exe：要多 -m autotrade
+        quote_head = (
+            (exe, "-m", "autotrade") if setup.quote_exe.stem.startswith("python") else (exe,)
+        )
+        quote = (
+            *quote_head,
+            "yuanta-ticks",
+            *config,
+            "--out",
+            str(folder / YUANTA_TICKS_NAME),
+            *env,
+        )
+        children = (*children, Child("quote", quote))
     return DayPlan(folder, children)
 
 

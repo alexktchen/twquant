@@ -116,6 +116,15 @@
         </div>
         <div class="switch-note" id="product-note">微台一點 10 元，小台一點 50 元。換了會把交易程式重開一次。</div>
       </div>
+      <div class="setting">
+        <div class="switch-title">每日虧損上限</div>
+        <div class="limit-row">
+          <input type="number" id="loss-limit" min="1" step="100" inputmode="numeric" aria-label="每日虧損上限（元）">
+          <span>元</span>
+          <button type="button" id="btn-loss-limit">儲存</button>
+        </div>
+        <div class="switch-note" id="loss-limit-note">當天虧到這個金額就停手、平倉，當天不再進場。真單沒設不會啟動。</div>
+      </div>
       <label class="switch">
         <input type="checkbox" id="autostart" disabled>
         <span class="switch-words">

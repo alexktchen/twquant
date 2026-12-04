@@ -179,6 +179,24 @@ class AccountConfig:
 
 
 @dataclass(frozen=True)
+class YuantaQuoteConfig:
+    """元大國內行情（A-008、D-236）：登入行情主機、訂閱近月、做成逐筆檔。只收行情。"""
+
+    host: str  # 行情主機
+    day_port: str  # 日盤的埠
+    day_req_type: int  # 日盤的盤別代號（元件的參數）
+    night_port: str  # 夜盤的埠
+    night_req_type: int  # 夜盤的盤別代號
+    day_start: time  # 日盤從幾點開始連（比開盤早一點）
+    day_end: time  # 日盤連到幾點（比收盤晚一點）
+    night_start: time  # 夜盤從幾點開始連
+    night_end: time  # 夜盤連到隔天幾點
+    logon_timeout_s: float  # 登入最多等幾秒
+    stale_s: float  # 盤中這麼久沒有任何報價就當成斷線，結束讓 agent 重開
+    poll_s: float  # 等報價時最多等多久就回頭檢查一次
+
+
+@dataclass(frozen=True)
 class YuantaVerifyConfig:
     """元大驗證指令（A-009 第二段、D-233）：在正式帳戶掛 1 口很遠的買進限價單、收回報、刪掉。"""
 
@@ -247,6 +265,7 @@ class Config:
     yuanta: YuantaConfig | None = None
     yuanta_verify: YuantaVerifyConfig | None = None
     account: AccountConfig | None = None
+    yuanta_quote: YuantaQuoteConfig | None = None
 
 
 def _need(table: dict[str, Any], key: str, where: str) -> Any:
@@ -580,6 +599,37 @@ def parse_config(raw: dict[str, Any]) -> Config:
             )
         if account.account is not None and not account.account.isdigit():
             raise ConfigError(f"[account] account 要是帳號的末幾碼（數字）：{account.account!r}")
+    yuanta_quote = None
+    if "yuanta_quote" in raw:
+        q, where = raw["yuanta_quote"], "yuanta_quote"
+        yuanta_quote = YuantaQuoteConfig(
+            host=str(_need(q, "host", where)),
+            day_port=str(_need(q, "day_port", where)),
+            day_req_type=int(_need(q, "day_req_type", where)),
+            night_port=str(_need(q, "night_port", where)),
+            night_req_type=int(_need(q, "night_req_type", where)),
+            day_start=_clock(_need(q, "day_start", where), "[yuanta_quote] day_start"),
+            day_end=_clock(_need(q, "day_end", where), "[yuanta_quote] day_end"),
+            night_start=_clock(_need(q, "night_start", where), "[yuanta_quote] night_start"),
+            night_end=_clock(_need(q, "night_end", where), "[yuanta_quote] night_end"),
+            logon_timeout_s=float(_need(q, "logon_timeout_s", where)),
+            stale_s=float(_need(q, "stale_s", where)),
+            poll_s=float(_need(q, "poll_s", where)),
+        )
+        if not (yuanta_quote.day_port.isdigit() and yuanta_quote.night_port.isdigit()):
+            raise ConfigError(f"[yuanta_quote] 的埠要是數字：{yuanta_quote}")
+        if min(yuanta_quote.logon_timeout_s, yuanta_quote.stale_s, yuanta_quote.poll_s) <= 0:
+            raise ConfigError(f"[yuanta_quote] 的秒數都要大於 0：{yuanta_quote}")
+        if not (
+            yuanta_quote.night_end
+            < yuanta_quote.day_start
+            < yuanta_quote.day_end
+            < yuanta_quote.night_start
+        ):
+            raise ConfigError(
+                "[yuanta_quote] 時間要照 night_end < day_start < day_end < night_start 排"
+                f"（夜盤跨過半夜）：{yuanta_quote}"
+            )
     return Config(
         mode=mode,
         contract=contract,
@@ -596,6 +646,7 @@ def parse_config(raw: dict[str, Any]) -> Config:
         yuanta=yuanta,
         yuanta_verify=yuanta_verify,
         account=account,
+        yuanta_quote=yuanta_quote,
     )
 
 
