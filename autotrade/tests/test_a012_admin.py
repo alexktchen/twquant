@@ -155,7 +155,9 @@ def test_ac1_every_field_round_trips_on_the_shipped_config(tmp_path: Path) -> No
             assert to_literal(f, shown) is not None, f
     assert shown_value(values, FIELD_BY_KEY[("risk", "entry_end")]) == "13:00:00"
     assert shown_value(values, FIELD_BY_KEY[("notify", "quiet_routine")]) == "true"
-    assert shown_value(values, FIELD_BY_KEY[("risk", "daily_loss_limit_twd")]) == "5000.0"  # D-237 的預設
+    assert (
+        shown_value(values, FIELD_BY_KEY[("risk", "daily_loss_limit_twd")]) == "5000.0"
+    )  # D-237 的預設
 
 
 # ---- AC2 演練：開、看、停

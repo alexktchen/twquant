@@ -184,3 +184,125 @@ def test_ac6_nothing_creates_it_yet_the_switch_stays_off() -> None:
     raw: dict[str, Any] = tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     with pytest.raises(ConfigError, match=r"還沒寫|還不能|yuanta-verify"):
         parse_config({**raw, "yuanta": {**raw["yuanta"], "dry_run": False}})
+
+
+# ---- AC7 連線看守、真單交易程式、agent
+
+
+class FakeEngine:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, datetime]] = []
+
+    def on_disconnect(self, now: datetime) -> None:
+        self.calls.append(("down", now))
+
+    def on_reconnect(self, now: datetime) -> None:
+        self.calls.append(("up", now))
+
+
+def test_ac7_a_dropped_link_stops_sending_and_a_new_logon_resyncs() -> None:
+    from datetime import timedelta
+
+    from autotrade.broker.yuanta_link import Logon
+    from autotrade.broker.yuanta_live import LinkWatch
+
+    broker, control, _ = make()
+    link = broker.link
+    tries: list[str] = []
+
+    def logon(user_id: str, password: str, host: str, port: str) -> int:
+        tries.append(host)
+        status = 2 if len(tries) > 1 else 5  # 第一次重新登入失敗、第二次成功
+        control.later(lambda: link.inbox.OnLogonS(None, status, "2-F00-9808900- -某人", "C", "0"))
+        return 3
+
+    control.SetFutOrdConnection = logon  # type: ignore[method-assign]
+    watch = LinkWatch(link, ("A123456789", "pw"), "h", "443", 5.0, 60.0, lambda _t: None)
+    engine = FakeEngine()
+    watch.step(engine, NOW)
+    assert engine.calls == [] and watch.up
+    link.inbox.logons.append(Logon(-1, (), False, ""))  # 元件說斷線了
+    watch.step(engine, NOW)
+    assert engine.calls == [("down", NOW)] and not watch.up
+    assert tries == ["h"]  # 斷線當下就試一次，這次被拒
+    watch.step(engine, NOW + timedelta(seconds=30))
+    assert tries == ["h"]  # 還沒到下一次
+    later = NOW + timedelta(seconds=61)
+    watch.step(engine, later)
+    assert engine.calls == [("down", NOW), ("up", later)] and watch.up
+
+
+def test_ac7_the_shipped_live_settings_are_refused_until_both_gates_open() -> None:
+    import tomllib
+    from pathlib import Path
+
+    from autotrade.config import ConfigError, parse_config
+
+    live = Path(__file__).parents[1] / "configs" / "tmf_live.toml"
+    raw: dict[str, Any] = tomllib.loads(live.read_text(encoding="utf-8"))
+    assert raw["mode"] == "live" and raw["yuanta"]["dry_run"] is False
+    with pytest.raises(ConfigError, match="position_stop_loss_twd"):
+        parse_config(raw)
+    with pytest.raises(ConfigError, match="yuanta-verify"):
+        parse_config({**raw, "risk": {**raw["risk"], "position_stop_loss_twd": 3000.0}})
+    sim = tomllib.loads((live.parent / "tmf_sim.toml").read_text(encoding="utf-8"))
+    for section in ("risk", "session", "momentum", "contract", "agent", "control", "watchdog"):
+        assert raw[section] == sim[section], section  # 兩份只差 mode 與 dry_run
+
+
+def test_ac7_the_agent_runs_the_live_trader_in_its_own_folder(tmp_path: Any) -> None:
+    import tomllib
+    from datetime import date, time
+    from pathlib import Path
+
+    from autotrade.agent import LIVE_DIR, YUANTA_TICKS_NAME, AgentSetup, day_plan
+    from autotrade.config import parse_config
+    from test_a014_runner import CONFIG_PATH
+
+    cfg = parse_config(tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8")))
+    assert cfg.agent is not None
+    live_conf = Path("C:/x/tmf_live.toml")
+    setup = AgentSetup(
+        "py", CONFIG_PATH, tmp_path, "momentum", "sim", "DSN", "TICKS",
+        env_file=Path("C:/x/.env"), quote_exe=Path("C:/x/twquant-quote.exe"), live_config=live_conf,
+    )  # fmt: skip
+    plan = day_plan(setup, cfg.agent, time(13, 45), date(2026, 12, 4))
+    names = [c.name for c in plan.children]
+    assert "relay_live" in names and "run_live" in names
+    run = next(c for c in plan.children if c.name == "run_live")
+    folder = plan.folder / LIVE_DIR
+    assert run.args[run.args.index("--config") + 1] == str(live_conf)
+    assert run.args[run.args.index("--dir") + 1] == str(folder)
+    assert run.args[run.args.index("--ticks-file") + 1] == str(plan.folder / YUANTA_TICKS_NAME)
+    assert run.args[run.args.index("--env-file") + 1] == str(Path("C:/x/.env"))
+    relay = next(c for c in plan.children if c.name == "relay_live")
+    assert relay.args[relay.args.index("--consumer") + 1] == "live" and "--bus" in relay.args
+    plain = day_plan(
+        AgentSetup("py", CONFIG_PATH, tmp_path, "none", "sim", "DSN", "TICKS"),
+        cfg.agent,
+        time(13, 45),
+        date(2026, 12, 4),
+    )
+    assert not {"relay_live", "run_live"} & {c.name for c in plain.children}
+
+
+def test_ac7_the_agent_will_not_start_with_a_refused_live_file(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    from pathlib import Path
+
+    from autotrade import cli
+    from autotrade.config import ConfigError
+    from test_a014_runner import CONFIG_PATH
+
+    live = Path(__file__).parents[1] / "configs" / "tmf_live.toml"
+    quote = tmp_path / "q.exe"
+    quote.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(
+        cli, "run_supervisor", lambda supervisor: (_ for _ in ()).throw(AssertionError("不該開"))
+    )
+    with pytest.raises(ConfigError, match="position_stop_loss_twd"):
+        cli.run_agent(
+            CONFIG_PATH, tmp_path, "none", None, "DSN", "TICKS", None, None, None,
+            quote_exe=quote, live_config=live,
+        )  # fmt: skip

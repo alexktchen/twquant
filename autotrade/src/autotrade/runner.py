@@ -233,6 +233,10 @@ class Runner:
     wait_note_s: float = 60.0  # 還沒有行情時，多久提醒一次
     stale_note_s: float = 30.0  # 盤中行情這麼久沒有新的就提醒
     control_grace_s: float = 15.0  # 剛啟動時等指令中繼寫出第一份指令檔，最多等這麼久
+    # 真單（A-009）：外面建好的券商（元大）；None＝模擬券商
+    broker: Broker | None = None
+    # 真單：每一圈叫一次，盯券商連線（斷線叫 engine.on_disconnect、重新登入成功叫 on_reconnect）
+    link_step: Callable[[Engine, datetime], None] | None = None
     _live: bool = field(default=False, init=False)
     _status_blocked: bool = field(default=False, init=False)
 
@@ -305,8 +309,8 @@ class Runner:
             log.write(event)  # 日誌先寫，通知在後
             self._forward(event)
 
-        broker: Broker = SimBroker(self.cfg.sim)
-        if self.cfg.yuanta is not None:
+        broker: Broker = SimBroker(self.cfg.sim) if self.broker is None else self.broker
+        if self.broker is None and self.cfg.yuanta is not None:
             # 乾跑（A-009）：每一筆委託多講一行「真單會這樣送到元大」；成交與帳照舊是模擬的
             broker = ShadowBroker(broker, self.cfg.yuanta, self.say)
         engine = Engine(self.cfg, self.strategy, broker, sink=sink)
@@ -320,8 +324,9 @@ class Runner:
             assert control is not None  # _check 保證有
             inbox = FileControl(self.folder, control.stale_s)
             loop = ControlLoop(engine, inbox, control.poll_s, urgent=inbox.changed)
+        kind = "真單" if self.broker is not None else "模擬"
         self.say(
-            f"模擬交易程式開始：{self.cfg.contract.symbol}、策略 {self.strategy_name}、{day}"
+            f"{kind}交易程式開始：{self.cfg.contract.symbol}、策略 {self.strategy_name}、{day}"
             f"（{self.cfg.session.start:%H:%M}～{self.cfg.session.end:%H:%M}）。"
             + ("會聽遠端緊急停止。" if loop is not None else "回放：不聽遠端指令、不上網站。")
             + ("今天從待命開始：要按「啟動」才會交易。" if self.standby_at_start else "")
@@ -334,6 +339,8 @@ class Runner:
         try:
             while True:
                 now = self.clock()
+                if self.link_step is not None:
+                    self.link_step(engine, now)
                 ticks = self.source.poll(now)
                 for tick in ticks:
                     if stop_at is not None and tick.ts >= stop_at:

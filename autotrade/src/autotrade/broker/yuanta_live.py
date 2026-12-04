@@ -14,7 +14,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
+from typing import Protocol
 
 from autotrade.account import parse_open_lots
 from autotrade.broker.base import BrokerEvent, Rejected
@@ -34,6 +35,7 @@ from autotrade.broker.yuanta_link import (
     STATUS_ALL,
     STATUS_WORKING,
     YuantaLink,
+    YuantaLinkError,
 )
 from autotrade.config import YuantaConfig
 from autotrade.model import OrderRequest, Tick
@@ -185,3 +187,58 @@ class YuantaBroker:
             values = [row.get(name, "") for name in REPORT_FIELDS]
             events += self.book.on_report(values)
         return events
+
+
+class LinkEngine(Protocol):
+    """LinkWatch 會叫的引擎函式。"""
+
+    def on_disconnect(self, now: datetime) -> None:
+        """連線斷了。"""
+        ...
+
+    def on_reconnect(self, now: datetime) -> None:
+        """連線恢復。"""
+        ...
+
+
+@dataclass
+class LinkWatch:
+    """盯著元大下單元件的連線：登入回報出現負的狀態（斷線）就叫引擎的 on_disconnect，
+    之後每 retry_s 秒重新登入一次，登入成功叫 on_reconnect（引擎會補回報、比對委託與部位）。
+
+    元件斷線時是不是用登入回報（OnLogonS）通知、狀態碼是不是 -1／-2，文件只列了代碼，還沒實測。
+    """
+
+    link: YuantaLink
+    credentials: tuple[str, str]
+    host: str
+    port: str
+    logon_timeout_s: float
+    retry_s: float
+    say: Callable[[str], None] = print
+    up: bool = True
+    _seen: int = 0
+    _next_try: datetime | None = None
+
+    def step(self, engine: LinkEngine, now: datetime) -> None:
+        """每一圈叫一次。"""
+        logons = self.link.inbox.logons
+        fresh, self._seen = logons[self._seen :], len(logons)
+        if self.up and any(item.status < 0 for item in fresh):
+            self.up = False
+            self._next_try = now
+            self.say(f"{now:%H:%M:%S}  元大下單連線斷了：停止送單，{self.retry_s:g} 秒後重新登入")
+            engine.on_disconnect(now)
+        if self.up or self._next_try is None or now < self._next_try:
+            return
+        user_id, password = self.credentials
+        try:
+            self.link.logon(user_id, password, self.host, self.port, self.logon_timeout_s)
+        except YuantaLinkError as exc:
+            self._next_try = now + timedelta(seconds=self.retry_s)
+            self.say(f"{now:%H:%M:%S}  重新登入元大失敗：{exc}；{self.retry_s:g} 秒後再試")
+            return
+        self._seen = len(self.link.inbox.logons)
+        self.up = True
+        self.say(f"{now:%H:%M:%S}  元大下單重新登入成功：補回報、比對委託與部位")
+        engine.on_reconnect(now)

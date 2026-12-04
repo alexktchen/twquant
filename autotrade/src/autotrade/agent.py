@@ -23,6 +23,7 @@ from autotrade.config import AgentConfig
 from autotrade.jobs import HEADLINE, STATUS_NAME, TICKS_NAME, Proc, Spawner, _end, popen
 from autotrade.model import TAIPEI, require_taipei
 
+LIVE_DIR = "live"  # 真單交易程式（A-009）的資料夾，在當天資料夾底下
 YUANTA_TICKS_NAME = "ticks_yuanta.csv"  # 元大行情（A-008）寫的逐筆檔；模擬照舊讀富邦的 ticks.csv
 WATCHDOG_DIR = "watchdog"  # 看門程式自己的指令檔與回報檔放在當天資料夾底下的這裡
 # 這幾支程序的紀錄整行抄到 agent 自己的視窗與 agent.log（A-024）：開始／停止交易、每一個遠端操作、成交、
@@ -73,6 +74,8 @@ class AgentSetup:
     )
     # 元大行情（A-008）：32 位元的那支程式（打包好的 twquant-quote.exe，或 32 位元的 python.exe）；None＝不開
     quote_exe: Path | None = None
+    # 真單（A-009）：真單的交易設定檔；有給就每天多開「真單交易程式」與它的指令中繼（在當天資料夾的 live 底下）
+    live_config: Path | None = None
 
 
 def day_plan(setup: AgentSetup, cfg: AgentConfig, session_end: time, day: date) -> DayPlan:
@@ -124,6 +127,47 @@ def day_plan(setup: AgentSetup, cfg: AgentConfig, session_end: time, day: date) 
     if setup.account:
         account = (*head, "account", *config, "--out", str(account_file), *env)
         children = (*children, Child("account", account))
+    if setup.live_config is not None:
+        live = folder / LIVE_DIR
+        live.mkdir(exist_ok=True)
+        live_status = live / STATUS_NAME
+        live_conf = ("--config", str(setup.live_config))
+        live_relay = (*head, "relay", *live_conf, "--dsn-env", setup.dsn_env, *env, *bell)
+        live_relay = (
+            *live_relay,
+            "--dir",
+            str(live),
+            "--status",
+            str(live_status),
+            "--bus",
+            "--consumer",
+            "live",
+        )
+        live_run: tuple[str, ...] = (*head, "run", *live_conf, "--dir", str(live), "--agent")
+        live_run += (
+            "--strategy",
+            setup.strategy,
+            "--ticks-file",
+            str(trader_ticks),
+            "--status",
+            str(live_status),
+        )
+        if setup.ms_repo is not None:
+            live_run += ("--ms-repo", str(setup.ms_repo))
+        if setup.notify is not None:
+            live_run += ("--notify", setup.notify, "--notify-log", str(live / "notify_failed.log"))
+        live_run += env  # 登入元大要讀 .env 的帳密
+        children = (
+            *children,
+            Child("relay_live", live_relay),
+            Child(
+                "run_live",
+                live_run,
+                not_before=cfg.trader_start,
+                done_ok=True,
+                not_after=session_end,
+            ),
+        )
     if setup.quote_exe is not None:
         exe = str(setup.quote_exe)
         # 沒打包時給的是 32 位元的 python.exe：要多 -m autotrade

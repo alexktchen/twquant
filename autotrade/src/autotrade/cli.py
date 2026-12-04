@@ -17,9 +17,11 @@ from autotrade.account_loop import run as run_account_loop
 from autotrade.agent import WATCHDOG_DIR, AgentSetup, Supervisor, day_plan
 from autotrade.agent import run as run_supervisor
 from autotrade.bell import PgBell, open_bell
+from autotrade.broker.base import Broker
 from autotrade.broker.sim import SimBroker
 from autotrade.broker.yuanta import YuantaFormatError
 from autotrade.broker.yuanta_link import YuantaLinkError, open_link
+from autotrade.broker.yuanta_live import LinkWatch, YuantaBroker
 from autotrade.config import Config, ConfigError, load_config
 from autotrade.control import FileControl
 from autotrade.delivery import (
@@ -62,6 +64,7 @@ from autotrade.yuanta_verify import (
     ENV_PASSWORD,
     VerifyRefused,
     last_trade,
+    pick_account,
     run_verify,
     summary,
 )
@@ -396,6 +399,13 @@ def run_trade(
         if notify is not None
         else None
     )
+    live_broker: Broker | None = None
+    link_step: Callable[[Engine, datetime], None] | None = None
+    if cfg.mode == "live":
+        if play is not None:
+            raise ValueError("真單不能回放")
+        # _keep 要留著：放掉了元件的事件就收不到
+        live_broker, link_step, _keep = open_live_broker(cfg, env_file, print)
     runner = Runner(
         cfg,
         build_strategy(strategy, cfg, ms_repo),
@@ -411,8 +421,53 @@ def run_trade(
         status_every_s=every,
         standby_at_start=agent and cfg.agent is not None and not cfg.agent.arm_at_open,
         stay_listening=agent,
+        broker=live_broker,
+        link_step=link_step,
     )
     return 0 if runner.run().ok else 1
+
+
+def open_live_broker(
+    cfg: Config, env_file: Path | None, say: Callable[[str], None]
+) -> tuple[Broker, Callable[[Engine, datetime], None], tuple[object, ...]]:
+    """真單（A-009）：登入元大、挑期貨帳號，建好元大券商與連線看守。**之後送出的委託都是真的。**
+
+    主機、連接埠、登入逾時、查詢逾時與帳號末碼用 [account] 那一段；斷線後隔 [agent] restart_wait_max_s 秒重新登入一次。
+    """
+    if cfg.yuanta is None or cfg.yuanta.dry_run:
+        raise ConfigError("真單要有 [yuanta]，而且 dry_run = false")
+    if cfg.account is None or cfg.agent is None:
+        raise ConfigError("真單要有 [account]（元大的主機、連接埠、帳號）與 [agent]")
+    leave_repo()
+    env = read_env((ENV_ID, ENV_PASSWORD), env_file)
+    missing = [name for name in (ENV_ID, ENV_PASSWORD) if name not in env]
+    if missing:
+        raise ConfigError(f"環境變數沒有設定：{'、'.join(missing)}（可以用 --env-file 指到 .env）")
+    acc = cfg.account
+    credentials = (env[ENV_ID], env[ENV_PASSWORD])
+    opened = open_link()
+    logon = opened.link.logon(*credentials, acc.host, acc.port, acc.logon_timeout_s)
+    account = pick_account(logon.accounts, acc.account)
+    broker = YuantaBroker(
+        opened.link,
+        cfg.yuanta,
+        account,
+        cfg.contract.symbol,
+        acc.wait_s,
+        lambda: datetime.now(TAIPEI),
+        say,
+    )
+    watch = LinkWatch(
+        opened.link,
+        credentials,
+        acc.host,
+        acc.port,
+        acc.logon_timeout_s,
+        cfg.agent.restart_wait_max_s,
+        say,
+    )
+    say(f"真單：已登入元大，帳號末碼 {account.number[-3:]}。之後送出的委託都是真的。")
+    return broker, watch.step, opened.keep
 
 
 def open_alerter(
@@ -500,6 +555,7 @@ def run_agent(
     bell_port: int | None,
     notify: str | None,
     quote_exe: Path | None = None,
+    live_config: Path | None = None,
 ) -> int:
     """跑常駐的交易 agent（A-019）：行情中繼、指令中繼、交易程式、看門程式一起開，一直顧著。"""
     cfg = load_config(config)
@@ -524,7 +580,15 @@ def run_agent(
         notify=notify,
         account=cfg.account is not None,
         quote_exe=quote_exe if cfg.yuanta_quote is not None else None,
+        live_config=None if live_config is None else live_config.resolve(),
     )
+    if live_config is not None:
+        # 先讀一次：真單設定檔不合格（例如送出的開關還關著）就整個 agent 不開，不要開到一半才發現
+        live_cfg = load_config(live_config)
+        if live_cfg.mode != "live":
+            raise ConfigError(f"live_config 指到的不是真單設定檔（mode = {live_cfg.mode!r}）")
+        if quote_exe is None:
+            raise ConfigError("真單要看元大行情：啟動設定檔要有 quote_exe")
     if quote_exe is not None and not quote_exe.is_file():
         raise ConfigError(f"找不到元大行情程式：{quote_exe}")
     agent_cfg, session_end = cfg.agent, cfg.session.end
@@ -571,6 +635,7 @@ LAUNCH_PATHS = (
     "ms_repo",
     "env_file",
     "quote_exe",
+    "live_config",
 )  # 這幾項是路徑：相對的話，相對於設定檔所在的資料夾
 LAUNCH_NEEDED = ("config", "dir", "strategy", "dsn_env")
 
@@ -591,6 +656,7 @@ def read_launch(file: Path) -> dict[str, object]:
         "bell_port",
         "notify",
         "quote_exe",
+        "live_config",
     }
     extra = sorted(set(raw) - known)
     if extra:
@@ -624,7 +690,7 @@ def run_launch(file: Path | None) -> int:
     assert isinstance(base, Path) and isinstance(args["config"], Path)
     base.mkdir(parents=True, exist_ok=True)  # 第一次開：資料夾還沒有就建
     ms_repo, env_file, port = args.get("ms_repo"), args.get("env_file"), args.get("bell_port")
-    quote_exe = args.get("quote_exe")
+    quote_exe, live_config = args.get("quote_exe"), args.get("live_config")
     return run_agent(
         args["config"],
         base,
@@ -637,6 +703,8 @@ def run_launch(file: Path | None) -> int:
         None if args.get("notify") is None else str(args["notify"]),
         # 元大行情（A-008）：啟動設定檔有寫才帶
         **({"quote_exe": quote_exe} if isinstance(quote_exe, Path) else {}),
+        # 真單（A-009）：啟動設定檔有寫才帶
+        **({"live_config": live_config} if isinstance(live_config, Path) else {}),
     )
 
 
