@@ -291,6 +291,7 @@ def run_relay(
     bell_port: int | None = None,
     bus: bool = False,
     account: Path | None = None,
+    publish_settings: bool = False,
 ) -> None:
     """跑中繼程式：資料庫 ↔ 本機資料夾裡的指令檔與回報檔。跟交易程式是不同的程序。
 
@@ -323,6 +324,8 @@ def run_relay(
             db.ensure_bus()  # 訊息匯流排（A-019）
         if account is not None:
             db.ensure_account()  # 元大帳戶的餘額（A-026）
+        if publish_settings:
+            db.ensure_settings()  # 交易設定同步到網站（A-027）
         if doorbell is not None:
             db.ensure_bell()  # 建表的時候順便把門鈴的觸發器建好
             if bus:
@@ -339,6 +342,8 @@ def run_relay(
         bus=db if bus else None,
         account=account,
         accounts=None if account is None else db,
+        settings=config if publish_settings else None,
+        settings_db=db if publish_settings else None,
     )
     try:
         run(relay, once=once, bell=doorbell)
@@ -1140,6 +1145,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     relay.add_argument(
         "--account", type=Path, help="元大帳戶餘額的檔（account 指令寫的），有變就送上去"
     )
+    relay.add_argument(
+        "--publish-settings", action="store_true", help="交易設定檔一變就把重點送上網站（A-027）"
+    )
     relay.add_argument("--config", type=Path, required=True)
     relay.add_argument("--dir", type=Path, required=True, help="跟交易程式共用的資料夾（絕對路徑）")
     relay.add_argument(
@@ -1426,6 +1434,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             bell_port=args.bell_port,
             bus=args.bus,
             account=args.account,
+            publish_settings=args.publish_settings,
         )
         return 0
     if args.command == "yuanta-ticks":

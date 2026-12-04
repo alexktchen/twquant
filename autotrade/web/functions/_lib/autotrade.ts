@@ -28,12 +28,15 @@ export const envelope = (
   control: ControlView | null = null,
   remote: RemoteView | null = null,
   account?: string | null,
+  settings?: string | null,
 ): string =>
   `{"days":${JSON.stringify(days)},"current":${body ?? 'null'},"stop":${control?.stop ?? 'null'},"listeners":${control?.listeners ?? '{}'}` +
   // 遙控指令（A-016）：表還沒建的時候整段不出現，頁面當成沒有
   (remote === null ? '' : `,"requests":${remote.requests ?? '[]'},"remote":${remote.remote ?? 'null'}`) +
   // 元大帳戶的餘額（A-026）：呼叫端有查才出現；還沒有資料是 null
   (account === undefined ? '' : `,"account":${account ?? 'null'}`) +
+  // 交易設定（A-027）：呼叫端有查才出現；沒有資料是 {}
+  (settings === undefined ? '' : `,"settings":${settings ?? '{}'}`) +
   '}'
 
 // ── 遠端緊急停止 ──

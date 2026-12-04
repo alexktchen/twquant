@@ -112,7 +112,7 @@ def day_plan(setup: AgentSetup, cfg: AgentConfig, session_end: time, day: date) 
     ticks: tuple[str, ...] = (*head, "ticks", *config, "--out", str(ticks_file))
     ticks = (*ticks, "--day", day.isoformat(), "--dsn-env", setup.ticks_dsn_env, *env)
     main_relay = (*relay, "--dir", str(folder), "--status", str(status))
-    main_relay = (*main_relay, "--bus", "--consumer", setup.mode)
+    main_relay = (*main_relay, "--publish-settings", "--bus", "--consumer", setup.mode)
     account_file = folder / ACCOUNT_NAME
     if setup.account:
         main_relay = (*main_relay, "--account", str(account_file))
@@ -142,6 +142,7 @@ def day_plan(setup: AgentSetup, cfg: AgentConfig, session_end: time, day: date) 
             "--bus",
             "--consumer",
             "live",
+            "--publish-settings",
         )
         live_run: tuple[str, ...] = (*head, "run", *live_conf, "--dir", str(live), "--agent")
         live_run += (

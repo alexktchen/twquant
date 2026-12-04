@@ -51,6 +51,7 @@ from autotrade.model import (
     Command,
     CommandResult,
 )
+from autotrade.settings_sync import SETTINGS_DDL, SETTINGS_UPSERT, settings_row
 
 CONSUMERS = ("sim", "live", "watchdog")
 CONSUMER_ADMIN = "admin"  # 本機後台的中繼程式：只拿「啟動／結束交易程式」（A-017）
@@ -190,6 +191,18 @@ class AccountDb(Protocol):
 
     def push_account(self, row: tuple[str, str, str]) -> None:
         """寫一列（帳號末碼、內容、更新時間）。"""
+        ...
+
+
+class SettingsDb(Protocol):
+    """交易設定同步到網站（A-027）那一路。"""
+
+    def ensure_settings(self) -> None:
+        """確保表在。"""
+        ...
+
+    def push_settings(self, row: tuple[str, str, str]) -> None:
+        """寫一列（模式、內容、更新時間）。"""
         ...
 
 
@@ -387,6 +400,15 @@ class PgRelayDb:
         """把一份狀態寫進 serving.autotrade_status（表由 push_status.py 或 twquant 建）。"""
         self._run(STATUS_UPSERT, row)
 
+    def ensure_settings(self) -> None:
+        """確保交易設定的表在（A-027）。"""
+        for statement in SETTINGS_DDL:
+            self._ddl(statement)
+
+    def push_settings(self, row: tuple[str, str, str]) -> None:
+        """寫一列交易設定。"""
+        self._run(SETTINGS_UPSERT, row)
+
     def ensure_account(self) -> None:
         """確保帳戶餘額的表在（A-026）。"""
         for statement in ACCOUNT_DDL:
@@ -428,6 +450,7 @@ class RelayReport:
     status_pushed: bool
     error: str | None
     account_pushed: bool = False
+    settings_pushed: bool = False
 
 
 @dataclass
@@ -449,6 +472,10 @@ class Relay:
     accounts: AccountDb | None = None
     _ensured: bool = False
     _account_mtime: float | None = None
+    # 交易設定同步到網站（A-027）：settings 是交易設定檔，settings_db 是送上去的那一路；兩個都給才送
+    settings: Path | None = None
+    settings_db: SettingsDb | None = None
+    _settings_mtime: float | None = None
     _day: date | None = None
     _shipped: int = 0
     _status_mtime: float | None = None
@@ -582,8 +609,25 @@ class Relay:
             account_error = f"帳戶餘額沒送上去：{exc}"
         except (ValueError, KeyError, TypeError) as exc:
             account_error = f"帳戶檔的內容不對：{exc}"
-        error = poll_error or ship_error or other_error or account_error
-        return RelayReport(error is None, len(commands), shipped, pushed, error, account_pushed)
+        settings_pushed, settings_error = False, None
+        try:
+            settings_pushed = self._push_settings(now)
+        except ControlError as exc:
+            settings_error = f"交易設定沒送上去：{exc}"
+        error = poll_error or ship_error or other_error or account_error or settings_error
+        return RelayReport(
+            error is None, len(commands), shipped, pushed, error, account_pushed, settings_pushed
+        )
+
+    def _push_settings(self, now: datetime) -> bool:
+        if self.settings is None or self.settings_db is None or not self.settings.exists():
+            return False
+        mtime = self.settings.stat().st_mtime
+        if mtime == self._settings_mtime:
+            return False
+        self.settings_db.push_settings(settings_row(self.settings, self.consumer, now))
+        self._settings_mtime = mtime
+        return True
 
     def _push_account(self) -> bool:
         if self.account is None or self.accounts is None or not self.account.exists():

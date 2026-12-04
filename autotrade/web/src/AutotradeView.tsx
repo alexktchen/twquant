@@ -1,6 +1,6 @@
 // 程式交易（autotrade A-005、A-011）：獨立交易系統寫出來的狀態，加上一顆遠端緊急停止（D-225）。
 // 這個檔案裡除了緊急停止以外都只能看；沒有解除緊急停止的按鈕，也不要加。遙控按鈕（D-229）在 ./RemoteBar.tsx。
-import { Activity, Bell, Landmark, OctagonX, ReceiptText } from 'lucide-react'
+import { Activity, Bell, Landmark, OctagonX, ReceiptText, SlidersHorizontal } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { fetchAutotrade, sendAutotradeStop } from './api'
 import {
@@ -44,6 +44,7 @@ import {
   type StopLine,
   accountLamp,
   type AccountSnap,
+  type TradeSettings,
 } from './autotrade'
 import { PRODUCT_NAME, amount, shouldPoll, tone, yuan } from './helpers'
 import { RemoteBar, type CommandSent } from './RemoteBar'
@@ -197,6 +198,30 @@ function Account({ a, elapsed }: { a: AccountSnap | null | undefined; elapsed: n
           />
         </div>
       )}
+    </Section>
+  )
+}
+
+/** 交易設定（A-027）：電腦上交易設定檔的重點，跟桌面程式讀的是同一份。只能看；要改在桌面程式。 */
+function Settings({ t, mode }: { t: TradeSettings | undefined; mode: AutoMode }) {
+  const money = (v: number | null | undefined) => (v === null || v === undefined ? '沒設' : amount(v))
+  return (
+    <Section icon={SlidersHorizontal} title={`${MODE_NAME[mode]}設定`} meta={t ? `${t.file}・${clock(t.updated_at)}` : undefined}>
+      {!t && <p className="cq-empty">還沒有收到電腦上的設定（交易程式要開著，而且是新版）。</p>}
+      {t && !t.ok && <p className="cq-err">設定檔讀不進來：{t.error}</p>}
+      {t && t.ok && (
+        <div className="cq-tiles cq-at-tiles">
+          <Kpi label="每日虧損上限" value={money(t.daily_loss_limit_twd)} sub="當天虧到這裡就停手、平倉" />
+          <Kpi label="單一部位停損" value={money(t.position_stop_loss_twd)} sub="這一筆虧到這裡就平倉" />
+          <Kpi label="商品" value={symbolName(t.symbol ?? '')} sub={`最多 ${t.max_position ?? '—'} 口・一天最多進場 ${t.max_entries_per_day ?? '—'} 次`} />
+          <Kpi
+            label="時段"
+            value={`${(t.entry_start ?? '').slice(0, 5)}～${(t.entry_end ?? '').slice(0, 5)}`}
+            sub={`${(t.force_flat_time ?? '').slice(0, 5)} 強制平倉・${t.send_orders ? '會真的送單' : '不送出（模擬或乾跑）'}`}
+          />
+        </div>
+      )}
+      <p className="cq-at-foot">在桌面程式「設定與捷徑」改；這裡只能看，兩邊讀的是同一份設定檔。</p>
     </Section>
   )
 }
@@ -372,12 +397,12 @@ export function AutotradeView({ refresh }: { refresh: number }) {
   }, [fast])
 
   const sent = (r: Pick<AutoEnvelope, 'stop' | 'listeners'>) =>
-    take({ days: data?.days ?? [], current, stop: r.stop, listeners: r.listeners, requests: data?.requests, remote: data?.remote, account: data?.account })
-  const sentCommand = (r: CommandSent) => take({ days: data?.days ?? [], current, stop: data?.stop ?? null, listeners: data?.listeners ?? {}, requests: r.requests, remote: r.remote, account: data?.account })
+    take({ days: data?.days ?? [], current, stop: r.stop, listeners: r.listeners, requests: data?.requests, remote: data?.remote, account: data?.account, settings: data?.settings })
+  const sentCommand = (r: CommandSent) => take({ days: data?.days ?? [], current, stop: data?.stop ?? null, listeners: data?.listeners ?? {}, requests: r.requests, remote: r.remote, account: data?.account, settings: data?.settings })
   const pick = (m: AutoMode) => {
     if (m === mode) return
     // 緊急停止那一塊跟看哪個分頁無關：留著，等新資料來再換（不然切分頁的那一下會變成「不知道」）
-    setData((d) => (d === null ? null : { days: [], current: null, stop: d.stop, listeners: d.listeners, requests: d.requests, remote: d.remote, account: d.account }))
+    setData((d) => (d === null ? null : { days: [], current: null, stop: d.stop, listeners: d.listeners, requests: d.requests, remote: d.remote, account: d.account, settings: d.settings }))
     setDay(null)
     setLoading(true)
     setMode(m)
@@ -402,6 +427,7 @@ export function AutotradeView({ refresh }: { refresh: number }) {
         )
       })()}
       <Account a={data?.account} elapsed={elapsed} />
+      <Settings t={data?.settings?.[mode]} mode={mode} />
       <StopBar lines={lines} pressed={(data?.stop ?? null) !== null} onSent={sent} reread={() => fetchAutotrade(mode, day ?? undefined)} />
       <RemoteBar key={mode} mode={mode} buttons={buttons} lines={known ? requestLines(requests, mode, elapsed) : []} onSent={sentCommand} state={armedText(armed)} />
       {err && <p className="cq-err">{err}</p>}

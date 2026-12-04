@@ -83,6 +83,30 @@ export type AutoEnvelope = {
   remote?: RemoteBeat | null
   /** 元大帳戶的餘額（A-026）；舊版伺服器沒有這一欄 */
   account?: AccountSnap | null
+  /** 交易設定（A-027），一種模式一份；舊版伺服器沒有這一欄 */
+  settings?: Partial<Record<AutoMode, TradeSettings>>
+}
+
+/** 交易設定的重點（autotrade settings_sync.py）。ok＝false 時只有 error。age_s 是資料庫算的幾秒以前寫的。 */
+export type TradeSettings = {
+  schema: number
+  mode: AutoMode
+  file: string
+  updated_at: string
+  ok: boolean
+  error: string | null
+  symbol?: string
+  point_value?: number
+  daily_loss_limit_twd?: number | null
+  position_stop_loss_twd?: number | null
+  max_position?: number
+  max_entries_per_day?: number
+  entry_start?: string
+  entry_end?: string
+  force_flat_time?: string
+  max_orders_per_minute?: number | null
+  send_orders?: boolean
+  age_s: number
 }
 
 /** 元大帳戶的餘額（autotrade account.py 的 snapshot；age_s 是資料庫算的幾秒以前寫的）。金額是元。 */
