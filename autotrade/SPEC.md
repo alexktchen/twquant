@@ -423,6 +423,7 @@ desktop/
   小台＝每次開之前，由 `launch.toml` 指到的交易設定檔產生 `mini_config_file`（放在它旁邊）：只換 `[contract]` 的 `symbol`、`point_value`、`commission_twd`（`mini_*` 那幾項）與 `[notify]` 的 `name`，其他原樣照抄；原本的商品不是 `micro_symbol` 就不換、講原因。再產生 `mini_launch_file`（放在 `launch.toml` 旁邊，只把 `config` 換成上面那一份），用 `launch --file <它>` 開。使用者的兩個原檔一個字都不動。
   交易程式在跑時換商品：先在視窗確認，再照 AC7 請它收尾，收完照新的開（不用等重開的間隔）；沒在跑就只記著。只靠心跳檔發現的那一種關不了，下次開才換。畫面能叫的指令因此變成七個（多 `set_product`），守門測試的清單跟著改。
 - **AC16 每日虧損上限**（D-237，2026-12-04 使用者：「每日虧損上限 給介面我來輸入，預設 5000」）：「設定與捷徑」有一個輸入框與「儲存」，寫進交易設定檔 `[risk] daily_loss_limit_twd`（只改那一行，其他字與註解不動；只有註解掉的佔位行就換成真的；都沒有就接在 `[risk]` 下面；改完讀回來對得上才寫，`core/src/loss_limit.rs`）。沒設的時候框裡先填 `loss_limit_default_twd`（5,000），按了才寫；上限 `loss_limit_max_twd`（防打錯）。交易程式在跑就先問、再收尾照新的重開。畫面能叫的指令多一個 `set_loss_limit`（守門測試的清單同步加）。
+- **AC17 真單送出**（D-238，2026-12-04 使用者：「我要手動打開她才會下」）：「設定與捷徑」的「真單送出」開／關，改交易程式啟動設定檔的 `live_config` 那一行（只動那一行，`core/src/live_switch.rs`），打開前再確認一次、打開時把每日虧損上限寫進真單設定檔；交易程式在跑就照新的重開。每日虧損上限之後也兩份一起改。畫面能叫的指令多一個 `set_live_trading`（守門測試同步）。
 
 **閘門**（在 `desktop/` 底下，Windows）：`cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test -p shell-core`。
 GitHub Actions `autotrade-desktop`（`windows-latest`）每次推送會跑這三樣並做出安裝程式，掛在那次執行的 Artifacts。
@@ -1065,8 +1066,8 @@ D-222 的約定「測試環境沒通之前不寫對正式帳戶送單的程式�
   沒有元大行情程式（`quote_exe`）也不開。
 - **AC7 真單設定檔** `configs/tmf_live.toml`：跟模擬那份只差 `mode` 與 `[yuanta] dry_run = false`（有測試守著其他段一樣）。**現在故意讀不進來**：
   `dry_run = false` 程式還不接受（D-233，等遠價單驗證）。單一部位停損 2026-12-04 使用者定 3,000 元（兩份設定檔都寫了）。
-- **打開之前還缺**：遠價單驗證的結果（核對回傳碼與回報格式後修正）、看門程式的真單版（現在只會看模擬券商，A-020）、
-  桌面程式的虧損上限也要寫進真單設定檔（現在只寫 launch.toml 指到的那一份）、A-010 最後那一串「接元大時必須做到」逐條過。
+- **AC8 真單看門程式**（D-238）：`watchdog` 在真單設定檔下用 `YuantaWatchBroker`：自己登入元大，每 `position_check_s` 秒查部位、連續兩次一樣才比對；出事時刪單、市價平倉、再查一次。agent 的 `watchdog_live` 跟模擬的看門程式共用停止指令的資料夾（`--control-dir`）。
+- **開關**：D-238 起程式不再擋 `dry_run = false`（只限真單設定檔）；要不要用真單設定檔由桌面程式的「真單送出」決定（A-025 AC17）。
 
 ### A-010 期貨商對程式交易的六項要求（D-223）
 

@@ -325,3 +325,4 @@ dialog p { margin: 0; color: var(--mute); }
 
 .limit-row { display: flex; align-items: center; gap: 0.5rem; margin: 0.3rem 0; }
 .limit-row input { width: 8rem; font-size: 1rem; padding: 0.3rem 0.5rem; }
+.live-setting button[data-live="on"].on { background: var(--bad); color: #fff; }

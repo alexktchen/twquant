@@ -194,6 +194,12 @@
     $("btn-stop").disabled = !snap.agent.can_stop;
     running = snap.agent.can_stop;
     productNow = snap.product_label;
+    liveNow = snap.live_trading;
+    document.querySelectorAll("[data-live]").forEach((button) => {
+      const on = (button.dataset.live === "on") === snap.live_trading;
+      button.classList.toggle("on", on);
+      button.setAttribute("aria-checked", on ? "true" : "false");
+    });
     if (!lossLimitTyping && document.activeElement !== $("loss-limit")) {
       $("loss-limit").value = String(snap.loss_limit === null ? snap.loss_limit_default : Math.round(snap.loss_limit));
     }
@@ -308,6 +314,29 @@
       }
       try {
         await invoke("set_product", { product: want });
+        await refresh();
+      } catch (error) {
+        showProblem(String(error));
+      }
+    });
+  });
+
+  // 真單送出（AC17）：打開一定要再確認一次
+  let liveNow = false;
+  document.querySelectorAll("[data-live]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const want = button.dataset.live === "on";
+      if (want === liveNow) return;
+      const sure = await ask(
+        want ? "要打開真單送出嗎？" : "要關掉真單送出嗎？",
+        want
+          ? "打開後交易程式會真的把委託送到元大，成交就是真的錢。交易程式會先收尾、再重開（大約十幾秒）；網站上按「開始自動交易」之後才會進場。"
+          : "關掉後只跑模擬，不會再送真的委託。手上如果有真的部位，請先到網站平倉。交易程式會重開一次。",
+        want ? "打開，送真單" : "關掉",
+      );
+      if (!sure) return;
+      try {
+        await invoke("set_live_trading", { on: want });
         await refresh();
       } catch (error) {
         showProblem(String(error));

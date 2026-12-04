@@ -145,6 +145,9 @@ class WatchdogConfig:
     heartbeat_stale_s: float  # 交易程式的心跳超過這麼久沒更新就算出事
     tick_stale_s: float  # 盤中行情超過這麼久沒有新的就算出事
     stop_grace_s: float  # 收到遠端緊急停止後，等主程式這麼久；它沒回報就由看門程式處理
+    position_check_s: float | None = (
+        None  # 真單：隔多久向元大查一次部位（連續兩次一樣才比對）；真單一定要設
+    )
 
 
 @dataclass(frozen=True)
@@ -156,7 +159,7 @@ class YuantaConfig:
     market_type: str  # 市價單用哪一種：M＝市價、P＝一定範圍市價
     market_cond: str  # 市價單的委託條件：I＝IOC、F＝FOK（元大規定市價不能用 ROD）
     limit_cond: str  # 限價單的委託條件：R＝ROD、I＝IOC、F＝FOK
-    dry_run: bool  # true＝只講「會怎麼送」，不送出。真的送出的程式還沒寫，設 false 會拒絕啟動
+    dry_run: bool  # true＝只講「會怎麼送」，不送出（模擬）；false＝真的送出，只能用在真單設定檔
 
 
 YUANTA_OFFSETS = ("", "0", "1", "2")
@@ -514,7 +517,12 @@ def parse_config(raw: dict[str, Any]) -> Config:
             heartbeat_stale_s=float(_need(w, "heartbeat_stale_s", "watchdog")),
             tick_stale_s=float(_need(w, "tick_stale_s", "watchdog")),
             stop_grace_s=float(_need(w, "stop_grace_s", "watchdog")),
+            position_check_s=None
+            if w.get("position_check_s") is None
+            else float(w["position_check_s"]),
         )
+        if watchdog.position_check_s is not None and watchdog.position_check_s <= 0:
+            raise ConfigError(f"[watchdog] position_check_s 要大於 0：{watchdog.position_check_s}")
         if min(watchdog.check_s, watchdog.tick_stale_s, watchdog.stop_grace_s) <= 0:
             raise ConfigError(f"[watchdog] 的秒數都要大於 0：{watchdog}")
         # 沒有 [control] 的設定檔照樣讀得進來（重播用不到看門程式）；要跑看門程式時才檢查兩段都在
@@ -547,10 +555,10 @@ def parse_config(raw: dict[str, Any]) -> Config:
                 raise ConfigError(f"[yuanta] {name} 要是 {allowed} 其中之一，拿到 {value!r}")
         if not yuanta.product.isalnum():
             raise ConfigError(f"[yuanta] product 要是商品代號（英數字），拿到 {yuanta.product!r}")
-        if not yuanta.dry_run:
+        # 真的送出只放在真單設定檔；要不要用真單設定檔，由使用者在桌面程式的「真單送出」開關決定（D-238）
+        if not yuanta.dry_run and mode != "live":
             raise ConfigError(
-                "[yuanta] dry_run = false 現在不能用：自動交易把委託送到元大的那一段還沒寫"
-                "（D-233：先用 yuanta-verify 在正式帳戶驗一筆不會成交的委託，結果回來才補）"
+                '[yuanta] dry_run = false 只能用在真單設定檔（mode = "live"）；模擬設定檔要是 true'
             )
     yuanta_verify = None
     if "yuanta_verify" in raw:

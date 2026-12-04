@@ -39,10 +39,16 @@ def test_ac1_the_row_carries_the_numbers_people_set() -> None:
     assert "env" not in payload and str(CONFIG_PATH.parent) not in payload  # 不送路徑、金鑰
 
 
-def test_ac1_a_file_that_does_not_load_is_sent_with_the_reason() -> None:
-    _, payload, _ = settings_row(LIVE_PATH, "live", NOW)
+def test_ac1_a_file_that_does_not_load_is_sent_with_the_reason(tmp_path: Path) -> None:
+    broken = tmp_path / "broken.toml"
+    broken.write_text(
+        CONFIG_PATH.read_text(encoding="utf-8").replace('mode = "sim"', 'mode = "x"'), "utf-8"
+    )
+    _, payload, _ = settings_row(broken, "sim", NOW)
     body = json.loads(payload)
-    assert not body["ok"] and "yuanta-verify" in body["error"]
+    assert not body["ok"] and "mode" in body["error"]
+    live = json.loads(settings_row(LIVE_PATH, "live", NOW)[1])
+    assert live["ok"] and live["send_orders"] is True  # 真單設定檔：會真的送單
 
 
 def test_ac2_the_relay_sends_it_when_the_file_changes(tmp_path: Path) -> None:

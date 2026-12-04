@@ -10,6 +10,7 @@ pub mod alerts;
 pub mod clock;
 pub mod detect;
 pub mod icon;
+pub mod live_switch;
 pub mod logtail;
 pub mod loss_limit;
 pub mod names;
