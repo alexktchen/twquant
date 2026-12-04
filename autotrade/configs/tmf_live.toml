@@ -1,5 +1,5 @@
 # 微台（TMF）真單設定（A-009）。**這份設定的委託會真的送到元大。**
-# 現在故意讀不進來（兩道關）：position_stop_loss_twd 還沒定、[yuanta] dry_run = false 程式還不接受（D-233：等遠價單驗證）。
+# 現在故意讀不進來：[yuanta] dry_run = false 程式還不接受（D-233：等遠價單驗證）。
 # 要用時在 agent 的 launch.toml 加 live_config = "configs/tmf_live.toml"；agent 會在當天資料夾的 live 底下多開一支真單交易程式。
 # 跟模擬那份的差別只有：mode、[yuanta] dry_run、檔頭這幾行。其他（風控、策略、時間）要跟模擬那份一樣，改一份就要改另一份。
 mode = "live"
@@ -24,7 +24,7 @@ daily_loss_limit_twd = 5000.0   # 每日虧損上限（元）：使用者 2026-1
 # 期貨商對程式交易的要求（SPEC A-010、D-223）。真單四項都要設，沒設會拒絕啟動。
 max_orders_per_minute = 10           # 一分鐘內最多送幾筆委託（含平倉）；到了就暫停送單、要人工解除。數字是 AI 先填的
 max_consecutive_broker_rejects = 3   # 連續被券商拒絕幾筆就暫停送單、要人工解除。數字是 AI 先填的
-# position_stop_loss_twd = 待使用者決定；單一部位未實現虧損到這個金額就由系統平倉（策略自己另有停損）
+position_stop_loss_twd = 3000.0   # 單一部位未實現虧損到這個金額就由系統平倉（策略自己另有停損）：使用者 2026-12-04 定的（D-237）
 
 [session]
 start = "08:45:00"

@@ -232,7 +232,7 @@ def test_ac7_a_dropped_link_stops_sending_and_a_new_logon_resyncs() -> None:
     assert engine.calls == [("down", NOW), ("up", later)] and watch.up
 
 
-def test_ac7_the_shipped_live_settings_are_refused_until_both_gates_open() -> None:
+def test_ac7_the_shipped_live_settings_are_refused_until_the_send_switch_opens() -> None:
     import tomllib
     from pathlib import Path
 
@@ -241,10 +241,9 @@ def test_ac7_the_shipped_live_settings_are_refused_until_both_gates_open() -> No
     live = Path(__file__).parents[1] / "configs" / "tmf_live.toml"
     raw: dict[str, Any] = tomllib.loads(live.read_text(encoding="utf-8"))
     assert raw["mode"] == "live" and raw["yuanta"]["dry_run"] is False
-    with pytest.raises(ConfigError, match="position_stop_loss_twd"):
+    assert raw["risk"]["position_stop_loss_twd"] == 3000.0  # 使用者 2026-12-04 定的
+    with pytest.raises(ConfigError, match="yuanta-verify"):  # 剩下的那一道關
         parse_config(raw)
-    with pytest.raises(ConfigError, match="yuanta-verify"):
-        parse_config({**raw, "risk": {**raw["risk"], "position_stop_loss_twd": 3000.0}})
     sim = tomllib.loads((live.parent / "tmf_sim.toml").read_text(encoding="utf-8"))
     for section in ("risk", "session", "momentum", "contract", "agent", "control", "watchdog"):
         assert raw[section] == sim[section], section  # 兩份只差 mode 與 dry_run
@@ -301,7 +300,7 @@ def test_ac7_the_agent_will_not_start_with_a_refused_live_file(
     monkeypatch.setattr(
         cli, "run_supervisor", lambda supervisor: (_ for _ in ()).throw(AssertionError("不該開"))
     )
-    with pytest.raises(ConfigError, match="position_stop_loss_twd"):
+    with pytest.raises(ConfigError, match="yuanta-verify"):
         cli.run_agent(
             CONFIG_PATH, tmp_path, "none", None, "DSN", "TICKS", None, None, None,
             quote_exe=quote, live_config=live,
