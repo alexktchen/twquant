@@ -3,6 +3,7 @@
 //! 真的去碰程序與網路的兩件事（[`Host`]、[`Probe`]）由外面給，所以這裡可以整段用假的測。
 
 use crate::account::read_account;
+use crate::live_switch::write_on;
 use crate::loss_limit::{read_limit, write_limit};
 use std::path::{Path, PathBuf};
 
@@ -243,12 +244,72 @@ impl Shell {
             value,
             self.settings.loss_limit_max_twd,
         )?;
+        // 真單設定檔（有的話）一起改：兩份的風控要一樣（A-009 AC7）
+        if let Ok(launch) = &self.located.launch {
+            if let Some(live) = &launch.live_config {
+                write_limit(live, value, self.settings.loss_limit_max_twd)
+                    .map_err(|e| format!("模擬那份改好了，真單那份沒改成：{e}"))?;
+            }
+        }
         if before == Some(value as f64) {
             return Ok(());
         }
         self.note(Kind::Normal, &format!("每日虧損上限改成 {value} 元。"), now);
         if self.supervisor.running() {
             self.note(Kind::Normal, "交易程式重開一次，照新的上限跑。", now);
+            let events = self.supervisor.request_restart(host, now);
+            let _ = self.record(&events, now);
+        }
+        Ok(())
+    }
+
+    /// 真單送出有沒有打開（AC17）。
+    pub fn live_trading(&self) -> bool {
+        matches!(&self.located.launch, Ok(launch) if launch.live_config.is_some())
+    }
+
+    /// 使用者在畫面上打開或關掉真單送出：改啟動設定檔、重新讀一次；打開時把每日虧損上限也寫進真單設定檔。
+    /// 交易程式在跑就請它收尾、照新的重開。
+    pub fn set_live_trading(
+        &mut self,
+        on: bool,
+        host: &mut dyn Host,
+        now: i64,
+    ) -> Result<(), String> {
+        if on == self.live_trading() {
+            return Ok(());
+        }
+        let launch_file = self.located.launch_file.clone();
+        if on {
+            let live = launch_file
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join(&self.settings.live_config_file);
+            if !live.is_file() {
+                return Err(format!("找不到真單設定檔 {}", live.display()));
+            }
+            if let Some(limit) = self.loss_limit()? {
+                write_limit(
+                    &live,
+                    limit.round() as i64,
+                    self.settings.loss_limit_max_twd,
+                )?;
+            }
+        }
+        write_on(&launch_file, on, &self.settings.live_config_file)?;
+        self.located = locate(&self.settings, self.local_app_data.as_deref());
+        self.next_check_at = i64::MIN;
+        self.note(
+            Kind::Normal,
+            if on {
+                "真單送出打開了：交易程式會真的把委託送到元大。"
+            } else {
+                "真單送出關掉了：只跑模擬。"
+            },
+            now,
+        );
+        if self.supervisor.running() {
+            self.note(Kind::Normal, "交易程式重開一次，照新的設定跑。", now);
             let events = self.supervisor.request_restart(host, now);
             let _ = self.record(&events, now);
         }
@@ -435,6 +496,7 @@ impl Shell {
             website_url: self.settings.website_url.clone(),
             product: self.product,
             product_label: self.product.label().to_string(),
+            live_trading: self.live_trading(),
             loss_limit,
             loss_limit_default: self.settings.loss_limit_default_twd,
             loss_limit_error,

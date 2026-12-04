@@ -158,9 +158,24 @@ def day_plan(setup: AgentSetup, cfg: AgentConfig, session_end: time, day: date) 
         if setup.notify is not None:
             live_run += ("--notify", setup.notify, "--notify-log", str(live / "notify_failed.log"))
         live_run += env  # 登入元大要讀 .env 的帳密
+        live_watch: tuple[str, ...] = (*head, "watchdog", *live_conf, "--dir", str(live))
+        live_watch += ("--ticks-file", str(trader_ticks), "--status", str(live_status))
+        live_watch += (
+            "--control-dir",
+            str(folder / WATCHDOG_DIR),
+        )  # 跟模擬的看門程式共用同一份停止指令
+        if setup.notify is not None:
+            live_watch += (
+                "--notify",
+                setup.notify,
+                "--notify-log",
+                str(live / "notify_failed.log"),
+            )
+        live_watch += env  # 登入元大要讀 .env 的帳密
         children = (
             *children,
             Child("relay_live", live_relay),
+            Child("watchdog_live", live_watch),
             Child(
                 "run_live",
                 live_run,

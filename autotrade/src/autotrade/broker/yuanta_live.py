@@ -30,6 +30,7 @@ from autotrade.broker.yuanta import (
     new_order,
 )
 from autotrade.broker.yuanta_link import (
+    LOGON_OK,
     SCOPE_CANCELLABLE,
     SCOPE_TODAY,
     STATUS_ALL,
@@ -38,7 +39,15 @@ from autotrade.broker.yuanta_link import (
     YuantaLinkError,
 )
 from autotrade.config import YuantaConfig
-from autotrade.model import OrderRequest, Tick
+from autotrade.model import (
+    RESULT_FLAT,
+    RESULT_FLATTENING,
+    RESULT_LINK_DOWN,
+    RESULT_STUCK,
+    OrderRequest,
+    Side,
+    Tick,
+)
 from autotrade.yuanta_verify import parse_query_rows
 
 ORDER_PREFIX = "Y"  # 我們自己的委託編號：Y000001
@@ -242,3 +251,113 @@ class LinkWatch:
         self.up = True
         self.say(f"{now:%H:%M:%S}  元大下單重新登入成功：補回報、比對委託與部位")
         engine.on_reconnect(now)
+
+
+@dataclass
+class YuantaWatchBroker:
+    """看門程式（A-020）的真單版：自己登入元大（跟真單交易程式是不同的程序、不同的登入，2026-12-04 實測可以並存），
+    定時查實際部位；出事時刪掉掛著的單、用市價把部位平掉。
+
+    部位不是每一輪都查：隔 check_s 秒查一次，而且**連續兩次查到一樣才算數**（剛成交的那幾秒，
+    交易程式的帳與元大的回報可能差一點，不能因為那一下就平倉、停手）。查不到回 None（看門程式就不比對）。
+    """
+
+    link: YuantaLink
+    cfg: YuantaConfig
+    account: Account
+    symbol: str
+    credentials: tuple[str, str]
+    host: str
+    port: str
+    logon_timeout_s: float
+    wait_s: float
+    check_s: float
+    clock: Callable[[], datetime]
+    say: Callable[[str], None] = print
+    _last_query: datetime | None = None
+    _readings: list[int] = field(default_factory=list)
+
+    def _ensure(self) -> None:
+        """連線斷了（最後一個登入回報不是成功）就重新登入。"""
+        logons = self.link.inbox.logons
+        if logons and logons[-1].status == LOGON_OK:
+            return
+        user_id, password = self.credentials
+        self.link.logon(user_id, password, self.host, self.port, self.logon_timeout_s)
+
+    def position(self) -> int | None:
+        """元大的未平倉總口數（只做多＝部位）；連續兩次一樣才回，否則 None。"""
+        now = self.clock()
+        if self._last_query is not None and (now - self._last_query).total_seconds() < self.check_s:
+            return self._stable()
+        self._last_query = now
+        try:
+            self._ensure()
+            lots = parse_open_lots(self.link.open_position(self.account, self.wait_s)[1])
+        except (YuantaLinkError, YuantaFormatError) as exc:
+            self.say(f"{now:%H:%M:%S} 看門程式：查不到元大的部位（{exc}），這一輪不比對")
+            self._readings.clear()
+            return None
+        self._readings = [*self._readings[-1:], lots]
+        return self._stable()
+
+    def _stable(self) -> int | None:
+        if len(self._readings) == 2 and self._readings[0] == self._readings[1]:
+            return self._readings[1]
+        return None
+
+    def flatten(self, why: str) -> tuple[str, str]:
+        """刪掉掛著的單、用市價把部位平掉，再查一次。做不到就在回傳的文字裡講。"""
+        now = self.clock()
+        self._readings.clear()
+        try:
+            self._ensure()
+        except YuantaLinkError as exc:
+            return RESULT_LINK_DOWN, f"連不上元大（{exc}），恢復後才能平倉；請到元大 App 確認"
+        try:
+            _count, text = self.link.orders(
+                self.account, STATUS_WORKING, SCOPE_CANCELLABLE, self.wait_s
+            )
+            rows = parse_query_rows(text)
+            for row in rows:
+                order_no = row.get("Order_No", "").strip()
+                if order_no:
+                    self.link.send(_cancel_fields(self.account, row))
+            lots = parse_open_lots(self.link.open_position(self.account, self.wait_s)[1])
+            if lots == 0:
+                return RESULT_FLAT, f"元大那邊沒有部位；掛著的單送了刪單 {len(rows)} 筆"
+            req = OrderRequest(ts=now, symbol=self.symbol, side=Side.SELL, qty=lots, reason=why)
+            result = self.link.send(new_order(req, self.cfg, self.account))
+            if not result.ok:
+                return RESULT_STUCK, (
+                    f"平倉單被元大拒絕（{result.code} {result.message}）：手上還有 {lots} 口，請到元大 App 處理"
+                )
+            self.link.wait(lambda: bool(self.link.inbox.deals), self.wait_s)
+            left = parse_open_lots(self.link.open_position(self.account, self.wait_s)[1])
+        except (YuantaLinkError, YuantaFormatError) as exc:
+            return RESULT_STUCK, f"平倉途中出錯（{exc}）：請到元大 App 確認部位與委託"
+        if left == 0:
+            return RESULT_FLAT, f"已用市價平掉 {lots} 口，元大那邊確認沒有部位了"
+        return (
+            RESULT_FLATTENING,
+            f"已送市價平倉 {lots} 口，元大那邊還有 {left} 口：請到元大 App 確認",
+        )
+
+
+def _cancel_fields(account: Account, row: dict[str, str]) -> SendFields:
+    """查詢結果的一筆掛單 → 刪單欄位。"""
+    return SendFields(
+        fcode=FCODE_CANCEL,
+        commodity_type="0",
+        branch=account.branch,
+        account=account.number,
+        sub_account=account.sub,
+        order_no=row.get("Order_No", "").strip(),
+        bs_code=row.get("Buys", "").strip(),
+        fut_no=row.get("Symb", "").strip(),
+        price="",
+        qty="",
+        offset="",
+        price_type=row.get("O_Type", "").strip() or "L",
+        order_cond="R",
+    )

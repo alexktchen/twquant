@@ -255,7 +255,7 @@ def test_ac5_the_shipped_config_is_dry_run_and_bad_values_are_refused() -> None:
         return {**raw, "yuanta": {**raw["yuanta"], **changes}}
 
     for changes, why in (
-        ({"dry_run": False}, "還沒寫"),  # 真的送出的程式不存在：不能假裝有
+        ({"dry_run": False}, "只能用在真單"),  # 模擬設定檔不能真的送出（D-238）
         ({"dry_run": "yes"}, "true 或 false"),
         ({"market_cond": "R"}, "market_cond"),  # 元大規定市價不能用 ROD
         ({"market_type": "L"}, "market_type"),

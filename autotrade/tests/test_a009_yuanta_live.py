@@ -175,14 +175,15 @@ def test_ac6_resync_fills_in_order_states_missed_while_disconnected() -> None:
     assert broker.resync() == []  # 同一件事只回一次
 
 
-def test_ac6_nothing_creates_it_yet_the_switch_stays_off() -> None:
+def test_ac6_the_sim_settings_can_never_send() -> None:
     import tomllib
 
     from autotrade.config import ConfigError, parse_config
     from test_a014_runner import CONFIG_PATH
 
     raw: dict[str, Any] = tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-    with pytest.raises(ConfigError, match=r"還沒寫|還不能|yuanta-verify"):
+    # 真的送出只放在真單設定檔；要不要用它，由使用者在桌面程式的「真單送出」開關決定（D-238）
+    with pytest.raises(ConfigError, match="只能用在真單"):
         parse_config({**raw, "yuanta": {**raw["yuanta"], "dry_run": False}})
 
 
@@ -232,7 +233,7 @@ def test_ac7_a_dropped_link_stops_sending_and_a_new_logon_resyncs() -> None:
     assert engine.calls == [("down", NOW), ("up", later)] and watch.up
 
 
-def test_ac7_the_shipped_live_settings_are_refused_until_the_send_switch_opens() -> None:
+def test_ac7_the_shipped_live_settings_load_and_match_the_sim_ones() -> None:
     import tomllib
     from pathlib import Path
 
@@ -242,8 +243,12 @@ def test_ac7_the_shipped_live_settings_are_refused_until_the_send_switch_opens()
     raw: dict[str, Any] = tomllib.loads(live.read_text(encoding="utf-8"))
     assert raw["mode"] == "live" and raw["yuanta"]["dry_run"] is False
     assert raw["risk"]["position_stop_loss_twd"] == 3000.0  # 使用者 2026-12-04 定的
-    with pytest.raises(ConfigError, match="yuanta-verify"):  # 剩下的那一道關
-        parse_config(raw)
+    cfg = parse_config(
+        raw
+    )  # D-238：程式不再擋；要不要用由 launch.toml 的 live_config（桌面程式的開關）決定
+    assert cfg.mode == "live" and cfg.yuanta is not None and not cfg.yuanta.dry_run
+    with pytest.raises(ConfigError, match="只能用在真單"):
+        parse_config({**raw, "mode": "sim"})
     sim = tomllib.loads((live.parent / "tmf_sim.toml").read_text(encoding="utf-8"))
     for section in ("risk", "session", "momentum", "contract", "agent", "control", "watchdog"):
         assert raw[section] == sim[section], section  # 兩份只差 mode 與 dry_run
@@ -285,23 +290,125 @@ def test_ac7_the_agent_runs_the_live_trader_in_its_own_folder(tmp_path: Any) -> 
     assert not {"relay_live", "run_live"} & {c.name for c in plain.children}
 
 
-def test_ac7_the_agent_will_not_start_with_a_refused_live_file(
+def test_ac7_the_agent_will_not_start_when_live_config_is_not_a_live_file(
     tmp_path: Any, monkeypatch: Any
 ) -> None:
-    from pathlib import Path
 
     from autotrade import cli
     from autotrade.config import ConfigError
     from test_a014_runner import CONFIG_PATH
 
-    live = Path(__file__).parents[1] / "configs" / "tmf_live.toml"
     quote = tmp_path / "q.exe"
     quote.write_text("x", encoding="utf-8")
     monkeypatch.setattr(
         cli, "run_supervisor", lambda supervisor: (_ for _ in ()).throw(AssertionError("不該開"))
     )
-    with pytest.raises(ConfigError, match="yuanta-verify"):
+    with pytest.raises(ConfigError, match="不是真單設定檔"):  # 指錯成模擬那一份
         cli.run_agent(
             CONFIG_PATH, tmp_path, "none", None, "DSN", "TICKS", None, None, None,
-            quote_exe=quote, live_config=live,
+            quote_exe=quote, live_config=CONFIG_PATH,
         )  # fmt: skip
+
+
+# ---- AC8 看門程式的真單版
+
+
+def watch_for() -> tuple[Any, FakeOrdControl, list[datetime]]:
+    from autotrade.broker.yuanta_link import Logon
+    from autotrade.broker.yuanta_live import YuantaWatchBroker
+
+    broker, control, _ = make()
+    link = broker.link
+    link.inbox.logons.append(Logon(2, (ME,), True, "0"))  # 已經登入
+    times = [NOW]
+    watch = YuantaWatchBroker(
+        link, CFG, ME, "TMF", ("A123456789", "pw"), "h", "443", 5.0, 20.0, 15.0,
+        lambda: times[-1], lambda _t: None,
+    )  # fmt: skip
+    return watch, control, times
+
+
+def test_ac8_the_broker_position_counts_only_after_two_equal_readings() -> None:
+    from datetime import timedelta
+
+    watch, control, times = watch_for()
+    control.position = "RETC=00000|EMSG=查詢完成|TOTAL_OFF_POSITION=1"
+    assert watch.position() is None  # 第一次：還不算數
+    times.append(NOW + timedelta(seconds=5))
+    assert watch.position() is None  # 還沒到下一次查詢
+    times.append(NOW + timedelta(seconds=16))
+    assert watch.position() == 1  # 連續兩次都是 1
+    control.position = "RETC=00000|EMSG=查無資料 (0)|TOTAL_OFF_POSITION=0"
+    times.append(NOW + timedelta(seconds=32))
+    assert watch.position() is None  # 剛變：等下一次確認
+    times.append(NOW + timedelta(seconds=48))
+    assert watch.position() == 0
+
+
+def test_ac8_flatten_cancels_working_orders_and_sells_at_market() -> None:
+    from autotrade.model import RESULT_FLAT
+
+    watch, control, _ = watch_for()
+    control.working = (
+        "Omkt=F|Symb=TMFL6|Buys=B|O_Prc=41000|O_Qty=1|O_Type=L|Order_No=A0001|Oseq_No=x"
+    )
+    positions = iter(
+        [
+            "RETC=00000|EMSG=查詢完成|TOTAL_OFF_POSITION=1",
+            "RETC=00000|EMSG=查無資料 (0)|TOTAL_OFF_POSITION=0",
+        ]
+    )
+
+    def position_answer(params: str, work_id: str) -> int:
+        text = next(positions)
+        control.later(lambda: control.inbox.OnUserDefinsFuncResult(None, 1, text, work_id))
+        return 100
+
+    control.UserDefinsFunc = position_answer  # type: ignore[method-assign]
+    code, did = watch.flatten("盤中行情停住了")
+    cancel, sell = control.sent
+    assert (cancel[0], cancel[5]) == ("03", "A0001")
+    assert (sell[0], sell[6], sell[7], sell[9], sell[11]) == ("01", "S", "TMFL6", "1", "P")
+    assert code == RESULT_FLAT and "平掉 1 口" in did
+
+
+def test_ac8_flatten_when_already_flat_or_refused_or_disconnected() -> None:
+    from autotrade.broker.yuanta_link import Logon
+    from autotrade.model import RESULT_FLAT, RESULT_LINK_DOWN, RESULT_STUCK
+
+    watch, control, _ = watch_for()
+    assert watch.flatten("x")[0] == RESULT_FLAT and control.sent == []
+    control.position = "RETC=00000|EMSG=查詢完成|TOTAL_OFF_POSITION=1"
+    control.answers = ["|9999|保證金不足"]
+    code, did = watch.flatten("x")
+    assert code == RESULT_STUCK and "被元大拒絕" in did and "元大 App" in did
+    control.inbox.logons.append(Logon(-1, (), False, ""))  # 斷線了，重新登入也失敗
+
+    def refused(user_id: str, password: str, host: str, port: str) -> int:
+        control.later(lambda: control.inbox.OnLogonS(None, -2, "", "", ""))
+        return 3
+
+    control.SetFutOrdConnection = refused  # type: ignore[method-assign]
+    assert watch.flatten("x")[0] == RESULT_LINK_DOWN
+
+
+def test_ac8_the_agent_adds_a_live_watchdog_that_shares_the_stop_folder(tmp_path: Any) -> None:
+    import tomllib
+    from datetime import date, time
+    from pathlib import Path
+
+    from autotrade.agent import LIVE_DIR, WATCHDOG_DIR, AgentSetup, day_plan
+    from autotrade.config import parse_config
+    from test_a014_runner import CONFIG_PATH
+
+    cfg = parse_config(tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8")))
+    assert cfg.agent is not None
+    setup = AgentSetup(
+        "py", CONFIG_PATH, tmp_path, "momentum", "sim", "DSN", "TICKS",
+        env_file=Path("C:/x/.env"), quote_exe=Path("C:/x/q.exe"), live_config=Path("C:/x/live.toml"),
+    )  # fmt: skip
+    plan = day_plan(setup, cfg.agent, time(13, 45), date(2026, 12, 4))
+    dog = next(c for c in plan.children if c.name == "watchdog_live")
+    assert dog.args[dog.args.index("--dir") + 1] == str(plan.folder / LIVE_DIR)
+    assert dog.args[dog.args.index("--control-dir") + 1] == str(plan.folder / WATCHDOG_DIR)
+    assert dog.args[dog.args.index("--env-file") + 1] == str(Path("C:/x/.env"))

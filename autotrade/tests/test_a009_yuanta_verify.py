@@ -448,8 +448,8 @@ def test_ac13_the_shipped_settings_and_bad_values() -> None:
     assert (
         parse_config({k: v for k, v in raw.items() if k != "yuanta_verify"}).yuanta_verify is None
     )
-    # 自動交易還是不會送單
-    with pytest.raises(ConfigError, match="還沒寫"):
+    # 模擬設定檔不能真的送出（D-238）
+    with pytest.raises(ConfigError, match="只能用在真單"):
         parse_config({**raw, "yuanta": {**raw["yuanta"], "dry_run": False}})
 
 

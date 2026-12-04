@@ -165,13 +165,14 @@ fn test_ac13_the_screen_has_no_remote_scripts_and_only_calls_known_commands() {
         "畫面不能載入外面的東西"
     );
     let script = fs::read_to_string(root.join("ui").join("app.js")).expect("ui/app.js");
-    // 畫面能叫的指令就這八個；多一個就要先改規格（set_product 是 AC15：選微台或小台；set_loss_limit 是 AC16：每日虧損上限）
+    // 畫面能叫的指令就這八個；多一個就要先改規格（set_product 是 AC15：選微台或小台；set_loss_limit 是 AC16：每日虧損上限；set_live_trading 是 AC17：真單送出的開關）
     let allowed = [
         "get_snapshot",
         "start_agent",
         "stop_agent",
         "set_product",
         "set_loss_limit",
+        "set_live_trading",
         "set_autostart",
         "open_place",
         "quit_app",

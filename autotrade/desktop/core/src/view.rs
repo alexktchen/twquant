@@ -308,6 +308,8 @@ pub struct Snapshot {
     pub product: Product,
     /// 同上，畫面上的名字（微台／小台）
     pub product_label: String,
+    /// 真單送出有沒有打開（AC17）：啟動設定檔有 live_config
+    pub live_trading: bool,
     /// 交易設定檔裡的每日虧損上限（元，AC16）；沒設是 None
     pub loss_limit: Option<f64>,
     /// 沒設的時候輸入框先填的數字

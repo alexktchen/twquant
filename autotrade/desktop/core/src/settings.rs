@@ -40,6 +40,7 @@ pub struct Settings {
     pub toast_repeat_s: i64,
     pub autostart_default: bool,
     pub website_url: String,
+    pub live_config_file: String,
     pub loss_limit_default_twd: i64,
     pub loss_limit_max_twd: i64,
     pub product_default: String,
@@ -107,6 +108,7 @@ impl Settings {
         for (name, value) in [
             ("agent_exe", &self.agent_exe),
             ("launch_file", &self.launch_file),
+            ("live_config_file", &self.live_config_file),
             ("micro_symbol", &self.micro_symbol),
             ("mini_symbol", &self.mini_symbol),
             ("mini_launch_file", &self.mini_launch_file),
@@ -155,6 +157,8 @@ pub struct Launch {
     pub data_dir: PathBuf,
     /// 交易設定檔（用來讀開收盤時間）
     pub config: PathBuf,
+    /// 真單的交易設定檔（`live_config`，A-009）；沒有就是 None。每日虧損上限要兩份一起改（AC16）
+    pub live_config: Option<PathBuf>,
 }
 
 /// 讀 `launch.toml` 的內容。相對路徑相對於那個檔所在的資料夾（跟 Python 那邊的 `read_launch` 一樣）。
@@ -176,6 +180,10 @@ pub fn read_launch(text: &str, file_dir: &Path) -> Result<Launch, String> {
     Ok(Launch {
         data_dir: path_of("dir")?,
         config: path_of("config")?,
+        live_config: match table.get("live_config") {
+            None => None,
+            Some(_) => Some(path_of("live_config")?),
+        },
     })
 }
 
@@ -210,6 +218,36 @@ pub fn read_session(config_text: &str) -> Result<Session, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_ac16_launch_reads_the_live_settings_file_when_it_is_there() {
+        let dir = Path::new("C:/agent");
+        let plain = read_launch(
+            "config = \"configs/tmf_sim.toml\"
+dir = \"D:/data\"
+",
+            dir,
+        )
+        .unwrap();
+        assert_eq!(plain.live_config, None);
+        let live = read_launch(
+            "config = \"configs/tmf_sim.toml\"
+dir = \"D:/data\"
+live_config = \"configs/tmf_live.toml\"
+",
+            dir,
+        )
+        .unwrap();
+        assert_eq!(live.live_config, Some(dir.join("configs/tmf_live.toml")));
+        assert!(read_launch(
+            "config = \"c\"
+dir = \"d\"
+live_config = 1
+",
+            dir
+        )
+        .is_err());
+    }
 
     #[test]
     fn test_ac1_defaults_load_and_match_the_numbers_the_agent_uses() {

@@ -21,7 +21,7 @@ from autotrade.broker.base import Broker
 from autotrade.broker.sim import SimBroker
 from autotrade.broker.yuanta import YuantaFormatError
 from autotrade.broker.yuanta_link import YuantaLinkError, open_link
-from autotrade.broker.yuanta_live import LinkWatch, YuantaBroker
+from autotrade.broker.yuanta_live import LinkWatch, YuantaBroker, YuantaWatchBroker
 from autotrade.config import Config, ConfigError, load_config
 from autotrade.control import FileControl
 from autotrade.delivery import (
@@ -509,16 +509,14 @@ def run_watchdog(
     notify: str | None,
     env_file: Path | None,
     notify_log: Path | None,
+    control_dir: Path | None = None,
 ) -> None:
     """跑獨立看門程式（A-020）：盯交易程式的心跳、行情、部位，與沒人回報的遠端停止。"""
     cfg = load_config(config)
     if cfg.watchdog is None or cfg.control is None:
         raise ConfigError("設定檔沒有 [watchdog] 與 [control]，不能跑看門程式")
-    if cfg.mode != "sim":
-        raise ConfigError(
-            "看門程式現在只有模擬的：真單要等元大的下單接上（A-009）才有自己的券商連線"
-        )
-    own = folder / WATCHDOG_DIR
+    # 遠端停止的備援讀哪個資料夾：預設是交易程式資料夾底下的；真單的看門程式跟模擬共用同一份（同一張停止指令）
+    own = control_dir if control_dir is not None else folder / WATCHDOG_DIR
     if not folder.is_dir() or not own.is_dir():
         raise FileNotFoundError(f"資料夾不存在：{own}")
     alert: Alert = lambda ts, head, lines: None  # noqa: E731
@@ -530,14 +528,18 @@ def run_watchdog(
         folder,
         ticks_file,
         status,
-        SimWatchBroker(),
+        open_watch_broker(cfg, env_file) if cfg.mode == "live" else SimWatchBroker(),
         FileControl(own, cfg.control.stale_s),
         alert,
     )
     print(
         f"看門程式開始：盯 {folder}（心跳 {cfg.watchdog.heartbeat_stale_s:g} 秒、"
         f"行情 {cfg.watchdog.tick_stale_s:g} 秒、遠端停止等主程式 {cfg.watchdog.stop_grace_s:g} 秒）。"
-        "模擬：沒有另一個帳可以對，出事時只能要求交易程式停手。"
+        + (
+            "真單：自己登入元大查部位，出事時刪單、用市價平倉。"
+            if cfg.mode == "live"
+            else "模擬：沒有另一個帳可以對，出事時只能要求交易程式停手。"
+        )
     )
     try:
         while True:
@@ -547,6 +549,32 @@ def run_watchdog(
         print("看門程式停止")
     finally:
         finish()
+
+
+def open_watch_broker(cfg: Config, env_file: Path | None) -> YuantaWatchBroker:
+    """看門程式的真單版：自己登入元大（跟真單交易程式是不同的登入）。"""
+    if cfg.yuanta is None or cfg.account is None or cfg.watchdog is None:
+        raise ConfigError("真單的看門程式要有 [yuanta]、[account]、[watchdog]")
+    if cfg.watchdog.position_check_s is None:
+        raise ConfigError("真單的看門程式要設 [watchdog] position_check_s")
+    leave_repo()
+    env = read_env((ENV_ID, ENV_PASSWORD), env_file)
+    missing = [name for name in (ENV_ID, ENV_PASSWORD) if name not in env]
+    if missing:
+        raise ConfigError(f"環境變數沒有設定：{'、'.join(missing)}（可以用 --env-file 指到 .env）")
+    acc = cfg.account
+    credentials = (env[ENV_ID], env[ENV_PASSWORD])
+    opened = open_link()
+    logon = opened.link.logon(*credentials, acc.host, acc.port, acc.logon_timeout_s)
+    _KEEP.append(opened.keep)  # 放掉了元件的事件就收不到
+    return YuantaWatchBroker(
+        opened.link, cfg.yuanta, pick_account(logon.accounts, acc.account), cfg.contract.symbol,
+        credentials, acc.host, acc.port, acc.logon_timeout_s, acc.wait_s, cfg.watchdog.position_check_s,
+        lambda: datetime.now(TAIPEI),
+    )  # fmt: skip
+
+
+_KEEP: list[tuple[object, ...]] = []
 
 
 def run_agent(
@@ -1227,6 +1255,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     watch.add_argument("--notify", choices=sorted(NOTIFY_MODES))
     watch.add_argument("--env-file", type=Path)
     watch.add_argument("--notify-log", type=Path)
+    watch.add_argument(
+        "--control-dir", type=Path, help="遠端停止備援的資料夾（預設是 --dir 底下的 watchdog）"
+    )
     ticks = sub.add_parser(
         "ticks", help="行情中繼：本機資料庫裡富邦錄的逐筆 → 檔案，給交易程式跟著讀"
     )
@@ -1393,6 +1424,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.notify,
             args.env_file,
             args.notify_log,
+            args.control_dir,
         )
         return 0
     if args.command == "ticks":

@@ -198,6 +198,17 @@ fn set_loss_limit(state: State<'_, Shared>, value: i64) -> Result<i64, String> {
     Ok(value)
 }
 
+/// 打開或關掉真單送出（AC17）：改啟動設定檔，交易程式在跑就請它照新的重開。回傳現在的狀態。
+#[tauri::command]
+fn set_live_trading(state: State<'_, Shared>, on: bool) -> Result<bool, String> {
+    let mut guard = lock(&state);
+    let inner = &mut *guard;
+    inner
+        .shell
+        .set_live_trading(on, &mut inner.host, unix_now())?;
+    Ok(inner.shell.live_trading())
+}
+
 #[tauri::command]
 fn set_autostart(app: AppHandle, on: bool) -> Result<bool, String> {
     let manager = app.autolaunch();
@@ -404,6 +415,7 @@ pub fn run(autostarted: bool) {
             stop_agent,
             set_product,
             set_loss_limit,
+            set_live_trading,
             set_autostart,
             open_place,
             quit_app

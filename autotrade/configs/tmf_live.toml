@@ -1,6 +1,6 @@
 # 微台（TMF）真單設定（A-009）。**這份設定的委託會真的送到元大。**
-# 現在故意讀不進來：[yuanta] dry_run = false 程式還不接受（D-233：等遠價單驗證）。
-# 要用時在 agent 的 launch.toml 加 live_config = "configs/tmf_live.toml"；agent 會在當天資料夾的 live 底下多開一支真單交易程式。
+# **只有在桌面程式打開「真單送出」時才會用到這一份**（它會在 launch.toml 加 live_config；關掉就拿掉，D-238）。
+# 用的時候 agent 會在當天資料夾的 live 底下多開一支真單交易程式。
 # 跟模擬那份的差別只有：mode、[yuanta] dry_run、檔頭這幾行。其他（風控、策略、時間）要跟模擬那份一樣，改一份就要改另一份。
 mode = "live"
 
@@ -60,7 +60,7 @@ offset = ""                      # 新平倉：""＝自動、"0"＝新倉、"1"�
 market_type = "P"                # 市價單用哪一種：M＝市價、P＝一定範圍市價
 market_cond = "I"                # 市價單的委託條件：I＝IOC、F＝FOK（元大規定市價不能用 ROD）
 limit_cond = "R"                 # 限價單的委託條件：R＝ROD、I＝IOC、F＝FOK
-dry_run = false                  # 真單：真的送出。程式現在還不接受（D-233），會拒絕啟動
+dry_run = false                  # 真單：真的送出（只能在 mode = "live" 的設定檔）
 
 # 元大國內行情（SPEC A-008、D-236）：`yuanta-ticks` 登入行情主機、訂閱近月、把逐筆寫成跟富邦行情中繼一樣的檔。只收行情。
 # 要用 32 位元的 Python，元件用 2.1.2.9 版（2.1.2.10 要的 83／446 埠從這台連不到）。埠與盤別代號是 2026-12-03 實測的。
@@ -106,6 +106,7 @@ check_s = 2.0                    # 多久檢查一次
 heartbeat_stale_s = 60.0         # 盤中交易程式的心跳超過這麼久沒更新就算出事（要夠它重開並補完行情）
 tick_stale_s = 90.0              # 盤中行情超過這麼久沒有新的就算出事
 stop_grace_s = 10.0              # 收到遠端緊急停止後等主程式這麼久；它沒回報就由看門程式處理
+position_check_s = 15.0          # 真單：隔多久向元大查一次部位（連續兩次一樣才跟交易程式的帳比對；模擬用不到）
 
 [momentum]
 eval_interval_s = 1.0            # 同現有模擬單：每秒評估一次
