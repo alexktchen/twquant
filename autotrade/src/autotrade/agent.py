@@ -124,7 +124,8 @@ def day_plan(setup: AgentSetup, cfg: AgentConfig, session_end: time, day: date) 
         Child("watchdog", watch),
         Child("run", run, not_before=cfg.trader_start, done_ok=True, not_after=session_end),
     )
-    if setup.account:
+    if setup.account and setup.live_config is None:
+        # 真單開著時不另外登入查餘額（元大同時最多兩條登入）：改由真單看門程式用它的連線查，寫同一個檔
         account = (*head, "account", *config, "--out", str(account_file), *env)
         children = (*children, Child("account", account))
     if setup.live_config is not None:
@@ -172,6 +173,8 @@ def day_plan(setup: AgentSetup, cfg: AgentConfig, session_end: time, day: date) 
                 str(live / "notify_failed.log"),
             )
         live_watch += env  # 登入元大要讀 .env 的帳密
+        if setup.account:
+            live_watch += ("--account-out", str(account_file))
         children = (
             *children,
             Child("relay_live", live_relay),

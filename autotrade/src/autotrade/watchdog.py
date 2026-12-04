@@ -87,6 +87,9 @@ class Watchdog:
     alert: Alert
     say: Callable[[str], None] = print
     _raised: set[str] = field(default_factory=set)
+    # 看門程式自己開始的時間：剛開的頭 heartbeat_stale_s 秒不判心跳（agent 重開時交易程式也在重開，
+    # 心跳檔還是重開前的那一份；2026-12-04 因此兩次一開就停手）
+    _started: datetime | None = None
     _first_seen: dict[int, datetime] = field(default_factory=dict)
     _acked: dict[int, str] = field(default_factory=dict)  # 回報過「收到」的指令 → 當時的代碼
     _closed: set[int] = field(default_factory=set)  # 回報過最後結果的
@@ -144,9 +147,13 @@ class Watchdog:
             self._raised -= {"heartbeat", "ticks", "position"}  # 盤外不盯；隔天重新算
             return
         beat = self._age(self.folder / HEARTBEAT_NAME, now)
+        warming = (
+            self._started is not None
+            and (now - self._started).total_seconds() < w.heartbeat_stale_s
+        )
         self._check(
             "heartbeat",
-            beat is None or beat > w.heartbeat_stale_s,
+            not warming and (beat is None or beat > w.heartbeat_stale_s),
             now,
             "交易程式沒有心跳",
             [
@@ -269,6 +276,8 @@ class Watchdog:
     def step(self, now: datetime) -> None:
         """看一輪。這裡的錯誤不能讓看門程式自己結束：指令檔讀不到只記一次，下一輪再試。"""
         now = require_taipei(now, "Watchdog.step 的 now")
+        if self._started is None:
+            self._started = now
         self._watch_trader(now)
         try:
             for cmd in self.source.poll(now):
