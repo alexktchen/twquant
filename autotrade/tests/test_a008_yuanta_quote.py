@@ -130,6 +130,29 @@ def test_ac3_session_follows_the_clock_and_the_night_crosses_midnight() -> None:
     assert at(7, 0) is None and at(14, 0) is None
 
 
+def test_ac3_no_session_over_the_weekend_except_the_tail_of_friday_night() -> None:
+    c = cfg()
+
+    def at(day: int, h: int) -> Session | None:
+        return session_at(datetime(2026, 12, day, h, 0, tzinfo=TAIPEI), c)
+
+    tail = at(5, 1)  # 週六凌晨：週五夜盤還在
+    assert tail is not None and tail.name == "夜盤"
+    assert at(5, 9) is None and at(5, 20) is None  # 週六白天、晚上
+    assert at(6, 1) is None and at(6, 9) is None and at(6, 20) is None  # 週日
+    assert at(7, 1) is None  # 週一凌晨：週日沒有夜盤
+    assert at(7, 9) is not None
+
+
+def test_ac6_over_the_weekend_it_waits_for_monday_morning() -> None:
+    from autotrade.feed.yuanta_quote_link import next_session_start
+
+    c = cfg()
+    monday = datetime(2026, 12, 7, 8, 44, tzinfo=TAIPEI)
+    for day, h in ((5, 6), (5, 9), (5, 14), (5, 20), (6, 9), (6, 20), (7, 1)):
+        assert next_session_start(datetime(2026, 12, day, h, 0, tzinfo=TAIPEI), c) == monday
+
+
 # ---- AC4 登入、訂閱、寫檔、出事就結束
 
 
