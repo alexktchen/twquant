@@ -7,7 +7,9 @@ fubon_live.py — 富邦即時行情：錄小台／台指逐筆與小台五檔�
 規則、參數、成交方式全部來自 intraday_bidir_test.py（與 paper/、forward_paper.py 同一套，2026-10-26 凍結）：
 訊號在 T 發出 → 以 T + 0.5 秒後的第一筆成交價成交，買 +1 點、賣 −1 點。
 收盤後用同一個逐筆引擎（B.run_orb／B.run_noise）把錄到的逐筆重算一次，當作正式結果，並和盤中即時紀錄對照。
-另外同時跑「開高走低」三條放空規則（GapFail；studies/gap_fail，A 開高失守、B 跌破開盤區間、C 補缺口），放在 payload 的 gap_fail。
+開高走低（GapFail，studies/gap_fail）2026-10-29 拿掉（使用者：「開高走低策略直接拿掉」；T-461／D-220 修訂八）。
+網友原版 Momentum_Scalping（Netizen；網站上叫「動能順勢」，studies/ms_tmf，只做多 1 口、futures_replay.DayEngine 逐筆跑）放在 payload 的 ms。
+噪音區只放空 2026-10-30 拿掉（使用者：「把噪音區拿掉」；T-464）：固定組合只剩開盤突破（網站上叫「晨光突破」）只做多；paper/ 的凍結紙上交易不受影響。
 盤口與大單（Flow，T-455）：每筆成交照當下買賣價分主動買／主動賣、5 口以上記成大單、五檔留最新與每分鐘最後一份，放在 payload 的 flow。
 
 一定要在 repo 以外的資料夾執行：富邦 SDK 會在「執行目錄」寫含個資的 log/。程式一開始就 chdir 到 --out。
@@ -31,7 +33,6 @@ import json
 import os
 import queue
 import shutil
-import statistics
 import sys
 import time
 from datetime import date, datetime, timedelta
@@ -40,7 +41,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import futures_replay as F  # noqa: E402
-import gap_fail_test as GF  # noqa: E402
+from futures_extras import Extras
 import intraday_bidir_test as B  # noqa: E402
 import ms_replay as M  # noqa: E402
 
@@ -73,8 +74,7 @@ PAPER_COST = {"MTX": (B.POINT_VALUE, B.COMMISSION), "TX": (200, 60.0), "TMF": (1
 PRODUCT_NAME = {"MTX": "小台", "TX": "大台", "TMF": "微台"}
 FIELDS = ["day", "sleeve", "side", "signal_time", "entry_time", "entry_price", "exit_time", "exit_price",
           "exit_reason", "points", "net_pnl", "source"]
-# 開高走低三條放空規則（studies/gap_fail；使用者 2026-10-27「abc 也新增成一個策略加到前端」）
-GAP_SLEEVES = {"GAP_A": "A 開高失守", "GAP_B": "B 跌破開盤區間", "GAP_C": "C 補缺口"}
+
 # 盤口與大單（T-455，網站顯示用、不影響模擬單；使用者 2026-10-28「做成可切換的」：網站可切 5／10／20／30 口）
 BIG_MIN_LOTS = 5       # 一筆幾口以上記成大單；網站再照選的門檻篩
 BOOK_LEVELS = 5
@@ -130,151 +130,149 @@ def net_pnl(side: int, ep: float, xp: float, point_value: float, commission: flo
     return round(side * (xp - ep) * point_value - 2 * commission - B.TAX * (ep + xp) * point_value, 1)
 
 
-class GapFail:
-    """開高走低三條放空規則的模擬單（studies/gap_fail，規則與 gap_fail_test.py 相同），三個子帳戶各 1 口。
+MS_SLEEVE = "MS_LONG"
+MS_COMMIT = "1dea51b"  # seromitama/Momentum_Scalping 用的版本（studies/ms_tmf 同一版）
+MS_SETUP_TEXT = {"MOMENTUM/INITIAL_BREAKOUT": "動能・初次突破", "MOMENTUM/FIRST_PULLBACK_REBREAK": "動能・回檔再突破",
+                 "TREND/TREND_INITIAL_ENTRY": "趨勢・初次進場", "TREND/TREND_RESUME": "趨勢・恢復",
+                 "MOMENTUM/MOMENTUM_CONTINUATION": "動能・延續", "MOMENTUM/PERSISTENT_MOMENTUM_START": "動能・持續啟動"}
+MS_EXIT_TEXT = {"EMA_TREND_BREAK": "EMA 死叉", "HIGHER_LOW_BREAK": "跌破前低", "MOMENTUM_STRUCTURE_BREAK_FULL": "動能結構破壞",
+                "MOMENTUM_DECAY_PARTIAL": "動能衰退減碼", "EMERGENCY_STOP": "2.5% 緊急停損", "TIME_EXIT": "13:00 清倉",
+                "MARKET_TREND_INVALIDATED": "大盤轉弱", "RS_FAILURE": "強度轉弱", "UNKNOWN_STRATEGY_STOP": "停損",
+                "EOD_FORCED_CLOSE": "收盤前"}
+_MS = {}  # 原版模組只載入一次：{"repo", "mods", "params"}
 
-    逐筆版：時點 T 的價格＝T 之前最後一筆（就是那分鐘的收盤價）；進場、停損、停利、收盤平倉都照固定組合的
-    逐筆成交方式（觸發後 T + 0.5 秒的第一筆，滑價 1 點）。研究判定用的是 1 分 K 版，這裡只是往前走的模擬單。"""
 
-    def __init__(self, live: "LiveCombo"):
+def ms_engine_parts(repo: Path):
+    """載入原版（預設參數）；三個商品共用（原版的快取以商品代號分開，而且每次都核對資料）。"""
+    if _MS.get("repo") != str(repo):
+        if not (repo / "intraday_v2_1.py").exists():
+            raise SystemExit(f"--ms-repo {repo} 底下沒有原版程式（git clone https://github.com/seromitama/Momentum_Scalping）")
+        mods = M.load_modules(str(repo))
+        _MS.update(repo=str(repo), mods=mods, params=M.load_parameters(mods, None, []))
+    return _MS["mods"], _MS["params"]
+
+
+def ms_config(product: str):
+    pv, fee = PAPER_COST[product]
+    return F.Config(product=product, point_value=pv, contracts=1, commission=fee, tax_rate=B.TAX, slip_ticks=1, tick=1.0,
+                    latency_us=B.LATENCY_US, eval_interval_us=1_000_000, refresh_us=30 * M.US)
+
+
+def iso_hms(iso: str) -> str:
+    return M.us_to_dt(M.parse_time_us(iso)).strftime("%H:%M:%S.%f")[:-3]
+
+
+class Netizen:
+    """網友原版 Momentum_Scalping（studies/ms_tmf）只做多 1 口的模擬單：futures_replay.DayEngine 一筆一筆跑，
+    和研究用的逐筆重播是同一份程式（2026-10-28 用 59 天逐筆比對過，一筆不差）。大盤濾網全開、「相對大盤強度」視為通過。"""
+
+    def __init__(self, live: "LiveCombo", repo: Path):
         self.live = live
-        open_us = clock(live.day, B.SESSION_OPEN)
-        self.next_a = open_us + GF.A_FROM * 60 * M.US            # A、C：08:50 起每分鐘
-        self.range_end = open_us + GF.RANGE_MINUTES * 60 * M.US  # B：09:00 定開盤區間，之後每分鐘
-        self.next_b = self.range_end
-        self.gap = None
-        self.range = None
-        self.rules = {s: {"state": "waiting"} for s in GAP_SLEEVES}
-        self.pending = []        # [(due_us, sleeve, kind)]
-        self.trades, self.events = [], []
-        self.eod_done = False
+        mods, params = ms_engine_parts(repo)
+        self.cfg = ms_config(live.product)
+        self.engine = F.DayEngine(mods, params, str(live.day), live.contract, {}, self.cfg, self.on_event)
+        self.serial = 0
+        self.events, self.trades = [], []
+        self.open = None         # 持倉中：{"entry_time", "entry_price", "stop", "signal_time", "setup"}
+        self.signal = None       # 最近一次送單的訊號（等成交）
+        self.closed = False
 
-    def note(self, t_us: int, kind: str, sleeve, text: str) -> None:
-        self.events.append({"time": hms(t_us)[:8], "kind": kind, "sleeve": sleeve, "text": text})
-        self.live.log(f"[{hms(t_us)[:8]}] 開高走低：{text}")
+    def note(self, t_us: int, kind: str, text: str) -> None:
+        self.events.append({"time": hms(t_us)[:8], "kind": kind, "sleeve": MS_SLEEVE, "text": text})
+        self.live.log(f"[{hms(t_us)[:8]}] 動能順勢：{text}")
 
-    def signal(self, sleeves, T: int, stop: float, text: str) -> None:
-        for s in sleeves:
-            self.rules[s].update(state="pending", stop=stop, signal_t=T)
-            self.pending.append((T + B.LATENCY_US, s, "entry"))
-        self.note(T, "signal", sleeves[0], text)
-
-    def decide(self, ready) -> None:
-        L = self.live
-        if not L.t:
+    def on_tick(self, t_us: int, price: float, size: float) -> None:
+        if self.closed:
             return
-        if self.gap is None:
-            self.gap = L.p[0] / L.prev_close - 1
-            if self.gap < GF.GAP_MIN:
-                for r in self.rules.values():
-                    r["state"] = "skipped"
-                self.note(L.t[0], "info", None, f"開盤 {self.gap:+.2%}，沒有開高（門檻 +{GF.GAP_MIN:.3%}）→ 今天三條都不做")
-            else:
-                self.note(L.t[0], "info", None, f"開高 {self.gap:+.2%}（門檻 +{GF.GAP_MIN:.3%}）→ 等跌破再放空")
-        if self.gap < GF.GAP_MIN:
-            return
-        while self.rules["GAP_A"]["state"] == "waiting" and self.next_a < L.eod and ready(self.next_a):
-            T, self.next_a = self.next_a, self.next_a + 60 * M.US
-            i = L.last_before(T)
-            if L.p[i] < L.p[0]:
-                self.rules["GAP_C"]["target"] = L.prev_close
-                stop = max(L.p[:i + 1])
-                self.signal(("GAP_A", "GAP_C"), T, stop, f"{hms(T)[:5]} 價格 {L.p[i]:.0f} 跌破開盤 {L.p[0]:.0f} → A、C 模擬放空，"
-                            f"停損 {stop:.0f}；C 碰到昨收 {L.prev_close:.0f} 回補")
-        if self.range is None and ready(self.range_end):
-            seg = L.p[:L.last_before(self.range_end) + 1]
-            self.range = {"high": max(seg), "low": min(seg)}
-            self.note(self.range_end, "info", "GAP_B", f"開盤區間（08:45～08:59）高 {max(seg):.0f}、低 {min(seg):.0f}")
-        while (self.range is not None and self.rules["GAP_B"]["state"] == "waiting" and self.next_b < L.eod
-               and ready(self.next_b)):
-            T, self.next_b = self.next_b, self.next_b + 60 * M.US
-            i = L.last_before(T)
-            if L.p[i] < self.range["low"]:
-                self.signal(("GAP_B",), T, self.range["high"], f"{hms(T)[:5]} 價格 {L.p[i]:.0f} 跌破開盤區間低點 "
-                            f"{self.range['low']:.0f} → B 模擬放空，停損 {self.range['high']:.0f}")
-        if not self.eod_done and ready(L.eod):
-            self.eod_done = True
-            for s, r in self.rules.items():
-                if r["state"] == "open" and not r.get("trigger"):
-                    self.pending.append((L.eod + B.LATENCY_US, s, "EOD"))
-                    self.note(L.eod, "signal", s, f"{GAP_SLEEVES[s]}：收盤前回補（13:44）")
-                elif r["state"] == "waiting":
-                    r["state"] = "none"
+        self.engine.on_tick(t_us, self.serial, price, size)
+        self.serial += 1
 
-    def fill_pending(self, i: int) -> None:
-        L = self.live
-        keep = []
-        for due, s, kind in self.pending:
-            if L.t[i] < due:
-                keep.append((due, s, kind))
-                continue
-            r = self.rules[s]
-            if kind != "entry":
-                self.book(s, r, (L.t[i], L.p[i] + B.SLIP), kind)
-                continue
-            price = L.p[i] - B.SLIP
-            if L.t[i] >= L.eod:
-                r["state"] = "cancelled"
-                self.note(L.t[i], "info", s, f"{GAP_SLEEVES[s]}：成交時已經到收盤平倉時間 → 取消")
-            elif r["stop"] - price <= 0:
-                r["state"] = "cancelled"
-                self.note(L.t[i], "info", s, f"{GAP_SLEEVES[s]}：進場價 {price:.0f} 已在停損 {r['stop']:.0f} 之上 → 取消")
-            elif s == "GAP_C" and L.p[i] <= L.prev_close:
-                r["state"] = "skipped"
-                self.note(L.t[i], "info", s, f"C 補缺口：價格 {L.p[i]:.0f} 已經補到昨收 {L.prev_close:.0f} → 不做")
-            else:
-                r.update(state="open", entry=(L.t[i], price), entry_i=i)
-                self.note(L.t[i], "fill", s, f"{GAP_SLEEVES[s]}：模擬放空 {price:.0f}，停損 {r['stop']:.0f}"
-                          + (f"、停利 {r['target']:.0f}" if s == "GAP_C" else ""))
-        self.pending = keep
+    def close(self) -> None:
+        """收盤：還持有就用最後一筆了結（同 simulate_day；原版 13:00 就清倉，通常用不到）。"""
+        if not self.closed:
+            self.engine.close()
+            self.closed = True
 
-    def watch(self, i: int) -> None:
-        L = self.live
-        if L.t[i] >= L.eod:
-            return
-        for s, r in self.rules.items():
-            if r["state"] != "open" or r.get("trigger") or i <= r["entry_i"]:
-                continue
-            target = r.get("target") if s == "GAP_C" else None
-            reason = "STOP" if L.p[i] >= r["stop"] else "TARGET" if target is not None and L.p[i] <= target else None
-            if reason:
-                r["trigger"] = True
-                self.pending.append((L.t[i] + B.LATENCY_US, s, reason))
-                self.note(L.t[i], "signal", s, f"{GAP_SLEEVES[s]}：{'碰到停損' if reason == 'STOP' else '補完缺口'} {L.p[i]:.0f}")
+    def on_event(self, kind: str, t_us: int, info: dict) -> None:
+        if kind == "signal":
+            setup = MS_SETUP_TEXT.get(f"{info['strategy']}/{info['setup']}", f"{info['strategy']}/{info['setup']}")
+            self.signal = {"time": t_us, "setup": setup}
+            self.note(t_us, "signal", f"{info.get('why') or setup + '訊號'}；結構停損 {info['stop']:.0f} → 模擬買進 1 口")
+        elif kind == "fill":
+            sig = self.signal or {"time": t_us, "setup": ""}
+            self.open = {"entry_time": t_us, "entry_price": info["price"], "stop": info["stop"],
+                         "signal_time": sig["time"], "setup": sig["setup"]}
+            self.note(t_us, "fill", f"模擬買進 {info['price']:.0f}，停損 {info['stop']:.0f}")
+        elif kind == "exit_signal":
+            self.note(t_us, "signal", f"{MS_EXIT_TEXT.get(info['reason'], info['reason'])}（價 {info['price']:.0f}）→ 賣出")
+        elif kind == "exit_fill" and info["left"] > 0:
+            self.note(t_us, "info", f"減碼 {info['qty']} 口 {info['price']:.0f}，還有 {info['left']} 口")
+        elif kind == "closed":
+            t = info
+            legs = json.loads(t["exit_legs"])
+            reason = t["final_exit_reason"]
+            row = {"day": str(self.live.day), "sleeve": MS_SLEEVE, "side": 1,
+                   "signal_time": hms(self.open["signal_time"]) if self.open else iso_hms(t["signal_time"]),
+                   "entry_time": iso_hms(t["entry_time"]), "entry_price": t["entry_price"],
+                   "exit_time": iso_hms(t["exit_time"]), "exit_price": legs[-1]["price"], "exit_reason": reason,
+                   "points": t["points"], "net_pnl": t["net_pnl"], "source": "live", "stop_price": t["stop_price"],
+                   "setup": self.open["setup"] if self.open else ""}
+            self.trades.append(row)
+            self.open = None
+            self.note(t_us, "exit", f"模擬賣出 {row['exit_price']:.0f}（{MS_EXIT_TEXT.get(reason, reason)}），這筆淨 {t['net_pnl']:+,.0f} 元")
 
-    def book(self, s: str, r: dict, exit_, reason: str) -> None:
-        L = self.live
-        (et, ep), (xt, xp) = r["entry"], exit_
-        net = net_pnl(-1, ep, xp, L.point_value, L.commission)
-        self.trades.append({"day": str(L.day), "sleeve": s, "side": -1, "signal_time": hms(r["signal_t"]), "entry_time": hms(et),
-                            "entry_price": ep, "exit_time": hms(xt), "exit_price": xp, "exit_reason": reason,
-                            "points": round(ep - xp, 2), "net_pnl": net, "source": "live"})
-        r["state"] = "closed"
-        self.note(xt, "exit", s, f"{GAP_SLEEVES[s]}：模擬回補 {xp:.0f}（{REASON_TEXT.get(reason, reason)}），這筆淨 {net:+,.0f} 元")
-
-    def mark(self, s: str, last):
-        L = self.live
-        r = self.rules[s]
-        realized = round(sum(t["net_pnl"] for t in self.trades if t["sleeve"] == s), 1)
-        if r["state"] != "open":
+    def mark(self, last):
+        realized = round(sum(t["net_pnl"] for t in self.trades), 1)
+        if self.open is None:
             return {"position": 0, "entry_price": None, "realized": realized, "open_pnl": None}
-        entry = r["entry"][1]
-        open_pnl = None if last is None else net_pnl(-1, entry, last + B.SLIP, L.point_value, L.commission)
-        return {"position": -1, "entry_price": entry, "realized": realized, "open_pnl": open_pnl}
+        entry = self.open["entry_price"]
+        open_pnl = None if last is None else net_pnl(1, entry, last - B.SLIP, self.cfg.point_value, self.cfg.commission)
+        return {"position": 1, "entry_price": entry, "realized": realized, "open_pnl": open_pnl}
 
     def snapshot(self, last) -> dict:
-        sleeves = {s: self.mark(s, last) for s in GAP_SLEEVES}
-        rules = {}
-        for s, r in self.rules.items():
-            entry = r.get("entry")
-            rules[s] = {"state": r["state"], "stop": r.get("stop"), "target": r.get("target") if s == "GAP_C" else None,
-                        "signal_time": hms(r["signal_t"])[:8] if "signal_t" in r else None,
-                        "entry_price": entry[1] if entry else None, "entry_time": hms(entry[0])[:8] if entry else None}
-        total = sum(v["realized"] + (v["open_pnl"] or 0) for v in sleeves.values())
-        return {"version": 1, "names": GAP_SLEEVES, "threshold_pct": round(GF.GAP_MIN * 100, 3),
-                "gap_pct": None if self.gap is None else round(self.gap * 100, 3),
-                "active": None if self.gap is None else self.gap >= GF.GAP_MIN, "range": self.range,
-                "rules": rules, "sleeves": sleeves, "trades": self.trades, "events": self.events, "total": round(total, 1)}
+        st = self.mark(last)
+        return {"version": 1, "name": "動能順勢", "commit": MS_COMMIT, "sleeves": {MS_SLEEVE: st},
+                "open": None if self.open is None else {"entry_time": hms(self.open["entry_time"])[:8],
+                                                         "entry_price": self.open["entry_price"], "stop": self.open["stop"],
+                                                         "setup": self.open["setup"]},
+                "trades": self.trades, "events": self.events, "signals": sum(v for k, v in self.engine.signals.items() if k.endswith(":ACCEPTED")),
+                "total": round(st["realized"] + (st["open_pnl"] or 0), 1), "official": None, "official_match": None}
+
+
+def ms_official(day: date, today: dict, product: str) -> list:
+    """收盤重算：同一個 DayEngine 吃期交所格式的逐筆（只到秒）跑一遍；和盤中比對用。"""
+    mods, params = ms_engine_parts(Path(_MS["repo"]))
+    res = F.simulate_day(mods, params, str(day), today, {}, ms_config(product))
+    return [{"day": str(day), "sleeve": MS_SLEEVE, "side": 1, "signal_time": iso_hms(t["signal_time"]),
+             "entry_time": iso_hms(t["entry_time"]), "entry_price": t["entry_price"], "exit_time": iso_hms(t["exit_time"]),
+             "exit_price": json.loads(t["exit_legs"])[-1]["price"], "exit_reason": t["final_exit_reason"], "points": t["points"],
+             "net_pnl": t["net_pnl"], "source": "official", "stop_price": t["stop_price"]} for t in res["trades"]]
+
+
+def ms_attach_official(snap: dict, rows: list) -> None:
+    ms = snap.get("ms")
+    if ms is None:
+        return
+    key = lambda r: (float(r["entry_price"]), float(r["exit_price"]), r["exit_reason"])  # noqa: E731
+    ms["official"] = rows
+    ms["official_match"] = sorted(map(key, ms["trades"])) == sorted(map(key, rows))
+
+
+def ms_summary(snap: dict) -> list:
+    ms = snap.get("ms")
+    if ms is None:
+        return []
+    lines = ["## 動能順勢（網友原版，只做多 1 口）", ""]
+    rows = [("盤中即時", r) for r in ms["trades"]] + [("收盤重算", r) for r in ms.get("official") or []]
+    if rows:
+        lines += ["| 來源 | 進場 | 出場 | 原因 | 淨損益 |", "|---|---|---|---|---|"]
+        lines += [f"| {src} | {r['entry_time']} {r['entry_price']:.0f} | {r['exit_time']} {r['exit_price']:.0f} | "
+                  f"{MS_EXIT_TEXT.get(r['exit_reason'], r['exit_reason'])} | {r['net_pnl']:+,.0f} |" for src, r in rows]
+        lines.append("")
+    lines.append(f"合計：盤中即時 {sum(r['net_pnl'] for r in ms['trades']):+,.0f} 元；"
+                 f"收盤重算 {sum(r['net_pnl'] for r in ms.get('official') or []):+,.0f} 元"
+                 + ("" if ms.get("official_match") is None else ("（一致）" if ms["official_match"] else "（不一致，以收盤重算為準）")))
+    return lines + [""]
 
 
 def _px(v):
@@ -333,7 +331,7 @@ class Flow:
 
 
 class LiveCombo:
-    """單執行緒、只看已到的逐筆：ORB 只做多 + NOISE 只放空，兩個子帳戶各 1 口；另外跑開高走低三條（GapFail）。"""
+    """單執行緒、只看已到的逐筆：ORB 只做多 1 口；另外跑動能順勢（Netizen，網友原版）。噪音區 2026-10-30 拿掉。"""
 
     def __init__(self, day: date, contract: str, prev_close: float, history, log, product: str = PRODUCT_TAIFEX):
         self.day, self.contract, self.prev_close, self.log = day, contract, prev_close, log
@@ -341,11 +339,9 @@ class LiveCombo:
         self.point_value, self.commission = PAPER_COST[product]
         self.t, self.p, self.vwap = [], [], []
         self.pv = self.vol = 0.0
-        self.sigma = {m: statistics.fmean(abs(h.p[h.last_before(h.at(m))] / h.open - 1) for h in history)
-                      for m in B.NOISE_CHECKS}
         self.orb_at = clock(day, B.SESSION_OPEN) + B.ORB_MINUTES * 60 * M.US
         self.eod = clock(day, B.EOD)
-        self.checks = [clock(day, B.SESSION_OPEN) + m * 60 * M.US for m in B.NOISE_CHECKS]
+        self.checks = []  # 噪音區拿掉：沒有檢查點
         self.pending = []        # [(due_us, sleeve, side, kind, signal_t)]
         self.orb = None          # {"side", "stop", "target", "entry": (t, p), "entry_i", "signal_t"}
         self.orb_done = False
@@ -361,8 +357,9 @@ class LiveCombo:
         self.orb_box = None      # 開盤 5 分鐘：{"open", "close", "high", "low", "side"}
         self.orb_state = "waiting"
         self.disabled = None     # 開盤沒錄到 → 原因；之後只錄資料、不做任何決策
-        self.gap = GapFail(self)
         self.flow = Flow(day)
+        self.ms = Netizen(self, Path(_MS["repo"])) if _MS.get("repo") else None  # 網友原版；main() 有載入原版才跑
+        self.extras = Extras(self, history, clock)  # 三條對照策略（只記帳，不併進主帳；2026-10-30 使用者要求接回）
 
     def disable(self, t_us: int, reason: str) -> None:
         if self.disabled is None:
@@ -394,8 +391,9 @@ class LiveCombo:
         self.decide(t_us, wall=False)
         self.fill_pending(i)
         self.watch_orb(i)
-        self.gap.fill_pending(i)
-        self.gap.watch(i)
+        if self.ms is not None and self.disabled is None:
+            self.ms.on_tick(t_us, price, size)
+        self.extras.on_tick(i)
 
     def last_before(self, t_us: int) -> int:
         i = bisect.bisect_left(self.t, t_us) - 1
@@ -445,11 +443,8 @@ class LiveCombo:
             if self.orb is not None and "entry" in self.orb and "exit" not in self.orb and "trigger" not in self.orb:
                 self.pending.append((self.eod + B.LATENCY_US, "ORB_LONG", -1, "EOD", self.eod))
                 self.note(self.eod, "signal", "ORB_LONG", "收盤前平倉（13:44）")
-            if self.noise_pos:
-                self.pending.append((self.eod + B.LATENCY_US, "NOISE_SHORT", 1, "EOD", self.eod))
-                self.noise_pos = 0
-                self.note(self.eod, "signal", "NOISE_SHORT", "收盤前回補（13:44）")
-        self.gap.decide(ready)
+        if self.ms is not None and ready(clock(self.day, "13:45") + M.US):
+            self.ms.close()
 
     def fill_pending(self, i: int) -> None:
         keep = []
@@ -526,12 +521,8 @@ class LiveCombo:
 
     def snapshot(self, status: str, source: str, symbol_: str, updated_at: datetime):
         last = self.p[-1] if self.p else None
-        sleeves = {s: self.mark(s, last) for s in ("ORB_LONG", "NOISE_SHORT")}
-        lb_plan = []
-        if self.p:
-            base = min(self.p[0], self.prev_close)
-            lb_plan = [[hms(T)[:5], round(base * (1 - self.sigma[m]), 1)]
-                       for T, m in zip(self.checks, B.NOISE_CHECKS) if T < self.eod]
+        sleeves = {s: self.mark(s, last) for s in ("ORB_LONG",)}
+        lb_plan: list = []  # 噪音區拿掉
         orb = {"state": self.orb_state, "box": self.orb_box, "stop": None, "target": None, "entry_price": None,
                "entry_time": None}
         if self.orb:
@@ -550,14 +541,16 @@ class LiveCombo:
             "official": None, "official_match": None, "note": self.disabled,
             "product": self.product, "name": PRODUCT_NAME[self.product], "volume": int(self.vol),
             "point_value": self.point_value, "commission": self.commission,
-            "gap_fail": self.gap.snapshot(last), "flow": self.flow.snapshot(),
+            "flow": self.flow.snapshot(),
+            "ms": None if self.ms is None else self.ms.snapshot(last),
+            "extras": self.extras.snapshot(last),
         }
 
     def on_book(self, t_us: int, bids, asks) -> None:
         self.flow.on_book(t_us, bids, asks)
 
     def n_events(self) -> int:
-        return len(self.events) + len(self.gap.events)
+        return len(self.events) + (len(self.ms.events) if self.ms is not None else 0)
 
 
 class QuoteTracker:
@@ -761,9 +754,9 @@ def history_days(folder: Path, day: date, product: str = PRODUCT_TAIFEX, raw=Non
     """期交所逐筆：今天之前最後 14 個交易日（B.Day）與今天主力合約的昨收來源。raw 有給就不重讀。"""
     raw = raw if raw is not None else F.read_taifex(folder, product)
     names = [d for d in sorted(raw) if d < str(day)]
-    if len(names) < B.NOISE_LOOKBACK:
-        raise SystemExit(f"{folder} 在 {day} 之前只有 {len(names)} 天逐筆，噪音區需要 {B.NOISE_LOOKBACK} 天")
-    days = [B.Day(n, raw[n], None) for n in names[-B.NOISE_LOOKBACK:]]
+    if not names:
+        raise SystemExit(f"{folder} 在 {day} 之前沒有逐筆，算不出昨收")
+    days = [B.Day(n, raw[n], None) for n in names[-B.NOISE_LOOKBACK:]]  # 噪音區拿掉後只用來拿昨收，留著相容
     return days, raw[names[-1]], names[-1]
 
 
@@ -790,9 +783,6 @@ def official(day: date, tick_csv, folder: Path, history_raw_last, contract: str,
     for t in B.run_orb(d)[0]:
         if t["side"] > 0:
             rows.append(("ORB_LONG", t))
-    for t in B.run_noise(d, hist)[0]:
-        if t["side"] < 0:
-            rows.append(("NOISE_SHORT", t))
     return [{"day": str(day), "sleeve": s, "side": t["side"], "signal_time": t["signal_time"][11:19],
              "entry_time": t["entry_time"][11:19], "entry_price": t["entry_price"], "exit_time": t["exit_time"][11:19],
              "exit_price": t["exit_price"], "exit_reason": t["exit_reason"], "points": t["points"],
@@ -804,20 +794,6 @@ def write_rows(path: Path, rows) -> None:
         w = csv.DictWriter(f, fieldnames=FIELDS)
         w.writeheader()
         w.writerows(rows)
-
-
-def gap_summary(gap: GapFail) -> list:
-    """SUMMARY.md 的開高走低段落。"""
-    snap = gap.snapshot(None)
-    head = ("開盤還沒到" if snap["gap_pct"] is None else
-            f"開盤跳空 {snap['gap_pct']:+.2f}%（門檻 +{snap['threshold_pct']:.3f}%）" + ("" if snap["active"] else "，沒有開高、不做"))
-    lines = ["## 開高走低三條（模擬放空，各 1 口）", "", head, ""]
-    if gap.trades:
-        lines += ["| 規則 | 訊號 | 進場 | 出場 | 原因 | 淨損益 |", "|---|---|---|---|---|---|"]
-        lines += [f"| {GAP_SLEEVES[r['sleeve']]} | {r['signal_time'][:5]} | {r['entry_time']} {r['entry_price']:.0f} | "
-                  f"{r['exit_time']} {r['exit_price']:.0f} | {r['exit_reason']} | {r['net_pnl']:+,.0f} |" for r in gap.trades]
-        lines += ["", f"合計 {sum(r['net_pnl'] for r in gap.trades):+,.0f} 元。", ""]
-    return lines
 
 
 def finish(day: date, out: Path, live: LiveCombo, tick_csv: Path, folder: Path, last_raw, log, final=None) -> None:
@@ -834,8 +810,15 @@ def finish(day: date, out: Path, live: LiveCombo, tick_csv: Path, folder: Path, 
     total_off = sum(r["net_pnl"] for r in rows)
     lines += ["", f"合計：盤中即時 {total_live:+,.0f} 元；收盤重算 {total_off:+,.0f} 元（收盤重算的主力合約 {contract}）。",
               "兩者應該一致；不一致時以收盤重算為準，並查原因。", ""]
-    write_rows(out / "gap_live.csv", live.gap.trades)
-    lines += gap_summary(live.gap)
+    ms_rows = None
+    if live.ms is not None:
+        live.ms.close()
+        ms_rows = ms_official(day, F.read_taifex(tick_csv.parent / "official_input", PRODUCT_TAIFEX)[str(day)], PRODUCT_TAIFEX)
+        M.write_csv(out / "ms_live.csv", live.ms.trades)
+        M.write_csv(out / "ms_official.csv", ms_rows)
+        probe = {"ms": live.ms.snapshot(None)}
+        ms_attach_official(probe, ms_rows)
+        lines += ms_summary(probe)
     (out / "SUMMARY.md").write_text("\n".join(lines), encoding="utf-8")
     log("\n".join(lines))
     if final is not None:
@@ -844,6 +827,8 @@ def finish(day: date, out: Path, live: LiveCombo, tick_csv: Path, folder: Path, 
         key = lambda r: (r["sleeve"], float(r["entry_price"]), float(r["exit_price"]), r["exit_reason"])  # noqa: E731
         snap["official"] = rows
         snap["official_match"] = sorted(map(key, live.trades)) == sorted(map(key, rows))
+        if ms_rows is not None:
+            ms_attach_official(snap, ms_rows)
         seconds = live.seconds_payload()
         uploader.flush(snap, seconds)
         (out / "payload.json").write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
@@ -858,7 +843,7 @@ def quote_day(day: date, fubon: str, code: str, raw, log=lambda m: None):
     prev = raw[names[-1]]["closes"].get(info["contract"]) if names else None
     when = datetime.fromisoformat(f"{day}T13:50:00").replace(tzinfo=M.TPE)
     sym = symbol(fubon, info["contract"])
-    if len(names) < B.NOISE_LOOKBACK or prev is None:
+    if not names or prev is None:
         tracker = QuoteTracker(day, code, info["contract"], prev)
         for t_us, _, price, size in info["ticks"]:
             tracker.on_tick(t_us, price, size)
@@ -873,6 +858,10 @@ def quote_day(day: date, fubon: str, code: str, raw, log=lambda m: None):
     key = lambda r: (r["sleeve"], float(r["entry_price"]), float(r["exit_price"]), r["exit_reason"])  # noqa: E731
     snap["official"] = rows
     snap["official_match"] = sorted(map(key, live.trades)) == sorted(map(key, rows))
+    if live.ms is not None:
+        live.ms.close()
+        snap["ms"] = live.ms.snapshot(None)
+        ms_attach_official(snap, ms_official(day, info, code))
     return snap, live.seconds_payload()
 
 
@@ -893,7 +882,7 @@ def replay_quotes(args) -> int:
             paper = "trades" in snap
             tail = (f"模擬單 {len(snap['trades'])} 筆、合計 {snap['total']:+,.0f} 元、"
                     f"{'與收盤重算一致' if snap['official_match'] else '與收盤重算不一致'}；"
-                    f"開高走低 {len(snap['gap_fail']['trades'])} 筆、合計 {snap['gap_fail']['total']:+,.0f} 元") if paper else "只有行情（前面不足 14 天）"
+                    f"網友原版 {len((snap.get('ms') or {}).get('trades') or [])} 筆、合計 {(snap.get('ms') or {}).get('total', 0):+,.0f} 元") if paper else "只有行情（前面不足 14 天）"
             print(f"{name} {PRODUCT_NAME[code]} {snap['contract']}：{tail}" + ("，已寫進雲端" if uploader is not None else ""))
     return 0
 
@@ -936,7 +925,7 @@ def setup_quotes(day: date, near: str, ticks_root: Path, log):
         quote_raw[qs] = raw_q
         names_q = [d for d in sorted(raw_q) if d < str(day)]
         prev = raw_q[names_q[-1]]["closes"].get(near) if names_q else None
-        if len(names_q) >= B.NOISE_LOOKBACK and prev is not None:
+        if names_q and prev is not None:
             hist_q = [B.Day(n, raw_q[n], None) for n in names_q[-B.NOISE_LOOKBACK:]]
             quotes[qs] = LiveCombo(day, near, prev, hist_q, log, product=code)
             kind = "行情＋模擬單"
@@ -959,6 +948,12 @@ def finish_quotes(day: date, out: Path, quotes, quote_raw, tick_csv: Path, near:
             key = lambda r: (r["sleeve"], float(r["entry_price"]), float(r["exit_price"]), r["exit_reason"])  # noqa: E731
             snap["official"] = rows
             snap["official_match"] = sorted(map(key, tracker.trades)) == sorted(map(key, rows))
+            if tracker.ms is not None:
+                tracker.ms.close()
+                snap["ms"] = tracker.ms.snapshot(None)
+                today_q = F.read_taifex(tick_csv.parent / "official_input", tracker.product)[str(day)]
+                ms_attach_official(snap, ms_official(day, today_q, tracker.product))
+                log(chr(10).join(ms_summary(snap)))
         (out / f"quotes_{tracker.product}.json").write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
         if uploader is not None and has_ticks:
             uploader.flush_quote(snap, tracker.seconds_payload())
@@ -1060,11 +1055,16 @@ def main() -> int:
     p.add_argument("--replay-quotes", help="重算大台、微台（行情＋模擬單）：一天、逗號分隔的幾天或 all；配 --upload 放上網站")
     p.add_argument("--replay-raw", help="收盤後用富邦錄到的原始訊息重建這一天（含盤口與大單）；配 --upload 覆蓋網站那天")
     p.add_argument("--upload", action="store_true", help="狀態寫進雲端 serving.futures_paper（網站「小台模擬」）")
+    p.add_argument("--ms-repo", default=str(HERE.parents[3] / "Momentum_Scalping"),
+                   help="網友原版 repo（seromitama/Momentum_Scalping，commit 1dea51b）；三個商品都跑它的模擬單")
+    p.add_argument("--no-ms", action="store_true", help="不跑網友原版")
     args = p.parse_args()
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # 排程視窗是 cp950，印「⚠」會當掉
     root = Path(args.out)
     root.mkdir(parents=True, exist_ok=True)
     os.chdir(root)  # 富邦 SDK 的 log/ 寫在這裡，不會進 repo
+    if not args.no_ms:
+        ms_engine_parts(Path(args.ms_repo))  # 載不到就在開盤前停下來，不要盤中才發現
     if args.replay_day:
         return replay(args)
     if args.replay_quotes:
