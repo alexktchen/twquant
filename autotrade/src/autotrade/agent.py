@@ -78,6 +78,10 @@ class AgentSetup:
     live_config: Path | None = None
 
 
+SATURDAY = 5  # date.weekday()
+WEEKEND_OFF = frozenset({"run", "run_live", "watchdog", "watchdog_live"})
+
+
 def day_plan(setup: AgentSetup, cfg: AgentConfig, session_end: time, day: date) -> DayPlan:
     """那一天要開的五支程序（設定檔有 [account]、啟動設定有元大行情程式就再多開）。資料夾沒有就建。"""
     folder = setup.base / day.isoformat()
@@ -202,6 +206,9 @@ def day_plan(setup: AgentSetup, cfg: AgentConfig, session_end: time, day: date) 
             *env,
         )
         children = (*children, Child("quote", quote))
+    if day.weekday() >= SATURDAY:
+        # 週末沒有日盤：交易程式與看門程式不開（不然整天每分鐘問一次開盤了沒）；行情、中繼照開
+        children = tuple(c for c in children if c.name not in WEEKEND_OFF)
     return DayPlan(folder, children)
 
 

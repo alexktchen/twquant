@@ -57,6 +57,9 @@ class QuoteInbox:
         self.quotes.append((self.clock(), values[:-1]))
 
 
+MONDAY, SATURDAY, SUNDAY = 0, 5, 6  # date.weekday()
+
+
 @dataclass(frozen=True)
 class Session:
     """現在要連哪一盤。"""
@@ -68,31 +71,46 @@ class Session:
 
 
 def session_at(now: datetime, cfg: YuantaQuoteConfig) -> Session | None:
-    """現在是哪一盤（含開盤前、收盤後的一點緩衝）；兩盤之間回 None。夜盤跨過半夜。"""
+    """現在是哪一盤（含開盤前、收盤後的一點緩衝）；兩盤之間、週末回 None。夜盤跨過半夜。
+
+    週末：週六凌晨是週五夜盤的後半、照連；週六白天起到週一日盤前都沒有盤
+    （不擋的話元件連上了沒報價、被當成斷線一直重登，會撞到元大的登入上限）。國定假日這裡不知道。
+    """
     clock, today = now.timetz().replace(tzinfo=None), now.date()
+    weekday = today.weekday()
 
     def at(day: Any, t: Any) -> datetime:
         return datetime.combine(day, t, tzinfo=TAIPEI)
 
     if cfg.day_start <= clock < cfg.day_end:
+        if weekday >= SATURDAY:
+            return None
         return Session("日盤", cfg.day_port, cfg.day_req_type, at(today, cfg.day_end))
     if clock >= cfg.night_start:
+        if weekday >= SATURDAY:
+            return None
         return Session(
             "夜盤", cfg.night_port, cfg.night_req_type, at(today + timedelta(days=1), cfg.night_end)
         )
     if clock < cfg.night_end:
+        if weekday in (SUNDAY, MONDAY):  # 前一晚（週六、週日）沒有夜盤
+            return None
         return Session("夜盤", cfg.night_port, cfg.night_req_type, at(today, cfg.night_end))
     return None
 
 
 def next_session_start(now: datetime, cfg: YuantaQuoteConfig) -> datetime:
-    """兩盤之間：下一盤幾點開始連。"""
+    """兩盤之間：下一盤幾點開始連。週末跳到週一日盤。"""
     clock, today = now.timetz().replace(tzinfo=None), now.date()
-    if clock < cfg.day_start:
-        return datetime.combine(today, cfg.day_start, tzinfo=TAIPEI)
-    if clock < cfg.night_start:
-        return datetime.combine(today, cfg.night_start, tzinfo=TAIPEI)
-    return datetime.combine(today + timedelta(days=1), cfg.day_start, tzinfo=TAIPEI)
+    if today.weekday() < SATURDAY:
+        if clock < cfg.day_start:
+            return datetime.combine(today, cfg.day_start, tzinfo=TAIPEI)
+        if clock < cfg.night_start:
+            return datetime.combine(today, cfg.night_start, tzinfo=TAIPEI)
+    day = today + timedelta(days=1)
+    while day.weekday() >= SATURDAY:
+        day += timedelta(days=1)
+    return datetime.combine(day, cfg.day_start, tzinfo=TAIPEI)
 
 
 @dataclass

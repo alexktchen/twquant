@@ -52,7 +52,7 @@ from autotrade.model import (
 from autotrade.notify import Context, Seen, compose
 from autotrade.relay import BELL_DDL, PgRelayDb, Relay
 from autotrade.risk import HALT_KILL
-from autotrade.runner import QUIT_NAME, earlier_actions
+from autotrade.runner import QUIT_NAME, carried_armed, earlier_actions
 from test_a010_broker_requirements import Scripted
 from test_a011_control import CONTROL, TODAY, at, brief, cfg, long_one, tick
 from test_a011_drill import FakeClock
@@ -306,7 +306,7 @@ def raw_config() -> dict[str, Any]:
     return tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
 
 
-def test_ac4_config_starts_in_standby_and_live_can_never_arm_itself() -> None:
+def test_ac4_config_starts_in_standby_and_either_mode_may_arm_itself() -> None:
     raw = raw_config()
     parsed = parse_config(raw)
     assert parsed.agent is not None and parsed.agent.arm_at_open is False
@@ -323,8 +323,8 @@ def test_ac4_config_starts_in_standby_and_live_can_never_arm_itself() -> None:
         },
         "agent": {**raw["agent"], "arm_at_open": True},
     }
-    with pytest.raises(ConfigError, match="真單模式不准設 \\[agent\\] arm_at_open = true"):
-        parse_config(live)
+    armed_live = parse_config(live)  # D-239：真單也可以每天自己開始（真單送出的開關還是要人開）
+    assert armed_live.agent is not None and armed_live.agent.arm_at_open is True
     parse_config({**live, "agent": raw["agent"]})  # 待命開始的真單設定是合法的
     for key, bad in (
         ("arm_at_open", "yes"),
@@ -366,6 +366,67 @@ def test_ac4_an_agent_day_trades_nothing_until_someone_presses_start(tmp_path: P
     fills = journal_fills(other)
     assert [f[1] for f in fills] == ["BUY", "SELL"] and fills[0][0] >= pressed.isoformat()
     assert report.reason == "closed"
+
+
+def _pressed(folder: Path, day: date, action: str, hour: int, code: str = "ok") -> None:
+    """在那一天的回報檔記一筆「按了、執行了」。"""
+    folder.mkdir(parents=True, exist_ok=True)
+    at_time = datetime.combine(day, time(hour, 0), tzinfo=clock_at(9, 0).tzinfo).isoformat()
+    row = {"command_id": hour, "stage": "ack", "code": code, "action": action, "at": at_time}
+    with (folder / outbox_name(day)).open("a", encoding="utf-8") as out:
+        out.write(json.dumps(row) + "\n")
+
+
+def test_ac4_start_stays_on_across_days_until_stop_is_pressed(tmp_path: Path) -> None:
+    """D-239：按過「開始」就一直開著；按「停止」或緊急停止之後要再按一次。"""
+    today = date(2026, 12, 7)  # 週一
+    friday, thursday = date(2026, 12, 4), date(2026, 12, 3)
+    for tail in ((), ("live",)):  # 模擬在當天資料夾，真單在底下的 live
+        base = tmp_path / ("x" + "".join(tail))
+
+        def folder(day: date, base: Path = base, tail: tuple[str, ...] = tail) -> Path:
+            return base.joinpath(day.isoformat(), *tail)
+
+        assert carried_armed(folder(today), today, 14) is None  # 從來沒按過
+        _pressed(folder(thursday), thursday, ACTION_ARM, 9)
+        assert carried_armed(folder(today), today, 14) is True  # 中間隔了沒按的日子與週末
+        assert carried_armed(folder(today), today, 3) is None  # 只往前看 3 天就看不到
+        _pressed(folder(friday), friday, ACTION_ARM, 9)
+        _pressed(folder(friday), friday, ACTION_STANDBY, 11)
+        assert carried_armed(folder(today), today, 14) is False  # 最後按的是停止
+        _pressed(folder(friday), friday, ACTION_ARM, 12)
+        assert carried_armed(folder(today), today, 14) is True
+        _pressed(folder(friday), friday, "stop", 13)
+        assert carried_armed(folder(today), today, 14) is False  # 緊急停止之後不會自己再開
+        _pressed(folder(friday), friday, ACTION_ARM, 14, code="refused")
+        assert carried_armed(folder(today), today, 14) is False  # 沒有執行的不算
+
+
+def test_ac4_the_trader_starts_running_when_start_was_the_last_thing_pressed(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / DAY.isoformat()
+    folder.mkdir()
+    before = DAY - timedelta(days=1)
+    _pressed(tmp_path / before.isoformat(), before, ACTION_ARM, 9)
+    world = Rig(folder, FakeClock(clock_at(8, 44, 50)))
+    report = world.runner(standby_at_start=True, carry_arm_days=14).run()
+    assert [f[1] for f in journal_fills(folder)] == ["BUY", "SELL"] and report.reason == "closed"
+    assert any("上次按的是「開始」：今天直接運作" in line for line in world.said)
+
+    other = tmp_path / "o" / DAY.isoformat()
+    other.mkdir(parents=True)
+    quiet = Rig(other, FakeClock(clock_at(8, 44, 50)))
+    report = quiet.runner(standby_at_start=True, carry_arm_days=14).run()  # 沒按過：照設定待命
+    assert report.fills == 0 and any("今天從待命開始" in line for line in quiet.said)
+
+
+def test_ac4_carry_arm_days_must_be_a_whole_number() -> None:
+    raw = raw_config()
+    assert parse_config(raw).agent is not None
+    for bad in (-1, 1.5, True, "14"):
+        with pytest.raises(ConfigError, match="carry_arm_days"):
+            parse_config({**raw, "agent": {**raw["agent"], "carry_arm_days": bad}})
 
 
 def test_ac5_the_agents_trader_keeps_listening_after_the_close_until_midnight(
@@ -679,6 +740,26 @@ def test_ac5_ctrl_c_takes_everything_down(tmp_path: Path) -> None:
     run_supervisor(sup, clock=lambda: next(ticks), sleep=sleep)
     assert all(p.terminated for group in world.procs.values() for p in group)
     assert any("收到中斷" in line for line in world.said)
+
+
+def test_ac5_on_weekends_the_trader_and_the_watchdog_stay_off(tmp_path: Path) -> None:
+    setup = AgentSetup(
+        python="py",
+        config=Path("c.toml"),
+        base=tmp_path,
+        strategy="momentum",
+        mode="sim",
+        dsn_env="TWQUANT_SUPABASE_DSN",
+        ticks_dsn_env="TWQUANT_PG_DSN",
+        live_config=Path("live.toml"),
+        quote_exe=Path("quote.exe"),
+    )
+    friday = {c.name for c in day_plan(setup, AGENT, time(13, 45), date(2026, 12, 4)).children}
+    off = {"run", "run_live", "watchdog", "watchdog_live"}
+    assert off <= friday
+    for day in (5, 6):  # 週六、週日
+        names = {c.name for c in day_plan(setup, AGENT, time(13, 45), date(2026, 12, day)).children}
+        assert names == friday - off  # 行情（週六凌晨還有夜盤）與中繼照開
 
 
 def test_ac5_the_day_plan_wires_five_programs_to_one_folder(tmp_path: Path) -> None:

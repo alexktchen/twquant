@@ -146,7 +146,9 @@ def earlier_stop(folder: Path, day: date) -> datetime | None:
     return min(stops, default=None)
 
 
-def earlier_actions(folder: Path, day: date) -> list[tuple[datetime, str, datetime | None]]:
+def earlier_actions(
+    folder: Path, day: date, also: tuple[str, ...] = ()
+) -> list[tuple[datetime, str, datetime | None]]:
     """今天稍早執行過的遠端平倉／暫停／恢復（看回報檔），照時間排好（A-016）。
 
     每一筆是（執行的時間、動作、當時處理到哪一筆行情）。重開之後接在同一筆行情後面套用，
@@ -173,11 +175,34 @@ def earlier_actions(folder: Path, day: date) -> list[tuple[datetime, str, dateti
             )
         except (ValueError, KeyError, TypeError) as exc:
             raise ValueError(f"{path} 第 {number} 行讀不懂：{exc}") from exc
-        mine = action in ENGINE_ACTIONS or action in AGENT_ACTIONS
+        mine = action in ENGINE_ACTIONS or action in AGENT_ACTIONS or action in also
         # 沒有執行的（不認得、不是今天的、收盤後才按的啟動）不算今天做過的事
         if mine and stage == STAGE_ACK and code not in (RESULT_IGNORED, RESULT_REFUSED):
             done.append((at, action, seen))
     return sorted(done, key=lambda item: item[0])
+
+
+def carried_armed(folder: Path, day: date, back_days: int) -> bool | None:
+    """上一次按的是「開始」還是「停止」（D-239）：往前找最近一個有按過的日子，看最後一次。
+
+    folder 是今天的資料夾（路徑裡有今天的日期），前幾天的在同一層。開始＝True；
+    停止、緊急停止＝False；back_days 天內都沒按過＝None（照設定檔的 arm_at_open）。
+    回報檔讀不懂會丟 ValueError：由呼叫的人決定（交易程式當成待命）。
+    """
+    today = day.isoformat()
+    if today not in folder.parts:
+        return None
+    where = folder.parts.index(today)
+    for back in range(1, back_days + 1):
+        earlier = day - timedelta(days=back)
+        there = Path(*folder.parts[:where], earlier.isoformat(), *folder.parts[where + 1 :])
+        last: tuple[datetime, bool] | None = None
+        for at, action, _ in earlier_actions(there, earlier, (ACTION_STOP,)):
+            if action in (ACTION_ARM, ACTION_STANDBY, ACTION_STOP):
+                last = (at, action == ACTION_ARM)
+        if last is not None:
+            return last[1]
+    return None
 
 
 def _due(item: tuple[datetime, str, datetime | None], tick_ts: datetime) -> bool:
@@ -221,6 +246,8 @@ class Runner:
     notifier: Notifier | None = None
     release_stop: bool = False  # 解除今天稍早的遠端停止
     standby_at_start: bool = False  # 常駐的 agent（A-019）：今天從待命開始，要按「啟動」才交易
+    # D-239：按過「開始」就一直開著到按「停止」——往前看幾天的回報檔；0＝不看，照 standby_at_start
+    carry_arm_days: int = 0
     stay_listening: bool = (
         False  # 常駐的 agent：收盤結算後不結束，繼續聽指令到半夜（手機隨時叫得動）
     )
@@ -316,7 +343,17 @@ class Runner:
             # 乾跑（A-009）：每一筆委託多講一行「真單會這樣送到元大」；成交與帳照舊是模擬的
             broker = ShadowBroker(broker, self.cfg.yuanta, self.say)
         engine = Engine(self.cfg, self.strategy, broker, sink=sink)
-        if self.standby_at_start:
+        standby, carried_note = self.standby_at_start, ""
+        if self.carry_arm_days > 0:
+            try:
+                carried = carried_armed(self.folder, day, self.carry_arm_days)
+            except ValueError as exc:
+                carried = False
+                self.say(f"前幾天的回報檔讀不懂，今天從待命開始：{exc}")
+            if carried is not None:
+                standby = not carried
+                carried_note = "" if standby else "上次按的是「開始」：今天直接運作。"
+        if standby:
             engine.disarm()
         # 看門程式的停手檔（A-020）：啟動時已經有的那一份由上面的 stop_at 處理（或已解除），之後換了新的才再停
         local_seen = self._local_stop_at(day)
@@ -331,7 +368,7 @@ class Runner:
             f"{kind}交易程式開始：{self.cfg.contract.symbol}、策略 {self.strategy_name}、{day}"
             f"（{self.cfg.session.start:%H:%M}～{self.cfg.session.end:%H:%M}）。"
             + ("會聽遠端緊急停止。" if loop is not None else "回放：不聽遠端指令、不上網站。")
-            + ("今天從待命開始：要按「啟動」才會交易。" if self.standby_at_start else "")
+            + ("今天從待命開始：要按「啟動」才會交易。" if standby else carried_note)
         )
         reason, count, shown = "", 0, 0
         listening = False  # 指令中繼跟交易程式是一起啟動的：等它寫出第一份新的指令檔再開始讀
