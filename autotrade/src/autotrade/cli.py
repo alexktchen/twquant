@@ -425,6 +425,7 @@ def run_trade(
         release_stop=release_stop,
         status_every_s=every,
         standby_at_start=agent and cfg.agent is not None and not cfg.agent.arm_at_open,
+        carry_arm_days=cfg.agent.carry_arm_days if agent and cfg.agent is not None else 0,
         stay_listening=agent,
         broker=live_broker,
         link_step=link_step,

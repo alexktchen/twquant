@@ -125,7 +125,7 @@ class ControlConfig:
 class AgentConfig:
     """常駐的交易 agent（A-019）。"""
 
-    arm_at_open: bool  # True＝每天一開始就運作；False＝待命，要按「啟動」才交易。真單不准 True
+    arm_at_open: bool  # True＝每天一開始就運作；False＝待命，要按「啟動」。真單也可以 True（D-239）
     trader_start: time  # 每天幾點把交易的那一半開起來（開盤前）
     restart_wait_s: float  # 哪一支程序自己結束了，等幾秒重開（之後每次加倍）
     restart_wait_max_s: float  # 重開的間隔最長到幾秒
@@ -135,6 +135,8 @@ class AgentConfig:
         None  # 開盤後這麼久還沒有第一筆就算開頭漏了；也是開盤、收盤後多久做檢查
     )
     record_gap_s: float | None = None  # 盤中兩筆之間隔超過這麼久就算中間漏了
+    # D-239：按過「開始」就開著到按「停止」——往前看幾天的回報；0＝每天照 arm_at_open
+    carry_arm_days: int = 0
 
 
 @dataclass(frozen=True)
@@ -362,6 +364,14 @@ def _parse_notify(n: dict[str, Any]) -> NotifyConfig:
     return notify
 
 
+def _carry_days(agent: dict[str, Any]) -> int:
+    """[agent] carry_arm_days：沒寫＝0（不記）。"""
+    days = agent.get("carry_arm_days", 0)
+    if isinstance(days, bool) or not isinstance(days, int) or days < 0:
+        raise ConfigError(f"[agent] carry_arm_days 要是 0 以上的整數：{days!r}")
+    return days
+
+
 def parse_config(raw: dict[str, Any]) -> Config:
     """把 TOML 讀出來的 dict 轉成 Config，順便驗證。"""
     mode = _need(raw, "mode", "根")
@@ -488,6 +498,7 @@ def parse_config(raw: dict[str, Any]) -> Config:
             raise ConfigError(f"[agent] arm_at_open 要是 true 或 false：{arm!r}")
         agent = AgentConfig(
             arm_at_open=arm,
+            carry_arm_days=_carry_days(a),
             trader_start=_clock(_need(a, "trader_start", "agent"), "agent.trader_start"),
             restart_wait_s=float(_need(a, "restart_wait_s", "agent")),
             restart_wait_max_s=float(_need(a, "restart_wait_max_s", "agent")),
@@ -501,8 +512,6 @@ def parse_config(raw: dict[str, Any]) -> Config:
             )
         if any(v is not None and v <= 0 for v in (agent.record_late_s, agent.record_gap_s)):
             raise ConfigError(f"[agent] record_late_s、record_gap_s 要大於 0：{agent}")
-        if mode == "live" and agent.arm_at_open:
-            raise ConfigError("真單模式不准設 [agent] arm_at_open = true：每天要人按「啟動」才交易")
         if agent.trader_start >= session.start:
             raise ConfigError(
                 f"[agent] trader_start={agent.trader_start} 要早於開盤 {session.start}"
