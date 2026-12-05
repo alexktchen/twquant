@@ -199,6 +199,9 @@ class YuantaQuoteConfig:
     logon_timeout_s: float  # 登入最多等幾秒
     stale_s: float  # 盤中這麼久沒有任何報價就當成斷線，結束讓 agent 重開
     poll_s: float  # 等報價時最多等多久就回頭檢查一次
+    # 登入被拒絕（例如「超過登入上限」）之後等多久才結束讓 agent 重開；0＝馬上結束。
+    # 2026-12-05：每分鐘重登一次，一天被拒絕 245 次
+    logon_retry_wait_s: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -632,7 +635,10 @@ def parse_config(raw: dict[str, Any]) -> Config:
             logon_timeout_s=float(_need(q, "logon_timeout_s", where)),
             stale_s=float(_need(q, "stale_s", where)),
             poll_s=float(_need(q, "poll_s", where)),
+            logon_retry_wait_s=float(q.get("logon_retry_wait_s", 0.0)),
         )
+        if yuanta_quote.logon_retry_wait_s < 0:
+            raise ConfigError(f"[yuanta_quote] logon_retry_wait_s 不能是負的：{yuanta_quote}")
         if not (yuanta_quote.day_port.isdigit() and yuanta_quote.night_port.isdigit()):
             raise ConfigError(f"[yuanta_quote] 的埠要是數字：{yuanta_quote}")
         if min(yuanta_quote.logon_timeout_s, yuanta_quote.stale_s, yuanta_quote.poll_s) <= 0:

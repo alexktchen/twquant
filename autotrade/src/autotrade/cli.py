@@ -857,7 +857,12 @@ def run_yuanta_ticks(config: Path, out: Path, env_file: Path | None, seconds: fl
     兩盤之間回 0；連線斷了、太久沒有報價丟例外（回非 0），由 agent 重開。
     """
     from autotrade.feed.yuanta_quote import TickMaker
-    from autotrade.feed.yuanta_quote_link import next_session_start, open_feed, session_at
+    from autotrade.feed.yuanta_quote_link import (
+        next_session_start,
+        open_feed,
+        session_at,
+        wait_after_refusal,
+    )
     from autotrade.feed.yuanta_quote_link import run as run_quote
 
     cfg = load_config(config)
@@ -892,13 +897,24 @@ def run_yuanta_ticks(config: Path, out: Path, env_file: Path | None, seconds: fl
             raise YuantaLinkError(f"等到 {start:%H:%M} 還不在任何一盤裡（設定檔的時間不對？）")
     symbol = front_month_code(cfg.yuanta.product, now.date())
     feed, _keep = open_feed(out, lambda text: print(text, flush=True))
-    feed.logon(
-        env[ENV_ID],
-        env[ENV_PASSWORD],
-        cfg.yuanta_quote.host,
-        session,
-        cfg.yuanta_quote.logon_timeout_s,
-    )
+    try:
+        feed.logon(
+            env[ENV_ID],
+            env[ENV_PASSWORD],
+            cfg.yuanta_quote.host,
+            session,
+            cfg.yuanta_quote.logon_timeout_s,
+        )
+    except YuantaLinkError as exc:
+        if seconds is None:  # agent 開的：結束了會被重開，先等
+            wait_after_refusal(
+                str(exc),
+                cfg.yuanta_quote.logon_retry_wait_s,
+                lambda: datetime.now(TAIPEI),
+                time_module.sleep,
+                lambda text: print(text, flush=True),
+            )
+        raise
     feed.subscribe(symbol, session)
     print(
         f"{now:%H:%M:%S} 元大行情：{session.name} {symbol} → {out}（只收行情，不下單；到 {session.ends:%m-%d %H:%M}）",

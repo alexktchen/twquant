@@ -113,6 +113,23 @@ def next_session_start(now: datetime, cfg: YuantaQuoteConfig) -> datetime:
     return datetime.combine(day, cfg.day_start, tzinfo=TAIPEI)
 
 
+def wait_after_refusal(
+    why: str,
+    wait_s: float,
+    now: Callable[[], datetime],
+    sleep: Callable[[float], None],
+    say: Callable[[str], None],
+    step_s: float = 30.0,
+) -> None:
+    """登入被拒絕之後先等一段時間再讓 agent 重開：馬上重登只會一直被拒絕（還可能讓上限更久才解除）。"""
+    if wait_s <= 0:
+        return
+    until = now() + timedelta(seconds=wait_s)
+    say(f"{now():%H:%M:%S} {why}。先不重登，等到 {until:%H:%M:%S} 再試（一直重登只會繼續被拒絕）")
+    while (left := (until - now()).total_seconds()) > 0:
+        sleep(min(step_s, left))
+
+
 @dataclass
 class QuoteFeed:
     """一條行情連線＋一個輸出檔。"""
