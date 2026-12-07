@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 
 from autotrade.broker.base import Ack, Broker, BrokerEvent, Cancelled, Filled, Rejected
@@ -154,8 +154,18 @@ def _price(value: float) -> str:
     return str(int(value)) if value == int(value) else f"{value:.3f}".rstrip("0")
 
 
-def new_order(req: OrderRequest, cfg: YuantaConfig, account: Account) -> SendFields:
-    """把引擎的一筆委託轉成元大的新單欄位。市價單的價格帶 0。"""
+def new_order(
+    req: OrderRequest, cfg: YuantaConfig, account: Account, last_price: float | None = None
+) -> SendFields:
+    """把引擎的一筆委託轉成元大的新單欄位。
+
+    市價單：設了 market_limit_points 而且知道最新成交價，就改成限價（買進往上、賣出往下那麼多點，
+    條件照 market_cond）；不然照 market_type 送、價格帶 0。
+    """
+    if req.limit_price is None and cfg.market_limit_points > 0 and last_price is not None:
+        away = cfg.market_limit_points if req.side is Side.BUY else -cfg.market_limit_points
+        limit = replace(req, limit_price=float(round(last_price + away)))
+        return replace(new_order(limit, cfg, account), order_cond=cfg.market_cond)
     market = req.limit_price is None
     return SendFields(
         fcode=FCODE_NEW,

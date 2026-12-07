@@ -269,3 +269,37 @@ def test_ac5_the_shipped_config_is_dry_run_and_bad_values_are_refused() -> None:
     with pytest.raises(ConfigError, match="offset"):
         parse_config({**raw, "yuanta": missing})
     assert parse_config({k: v for k, v in raw.items() if k != "yuanta"}).yuanta is None
+
+
+def test_ac2_a_market_order_can_go_out_as_a_limit_near_the_last_price() -> None:
+    """2026-12-07：元大把價格 0 的一定範圍市價單退回「價格輸入錯誤」。"""
+    from dataclasses import replace as _replace
+
+    cfg = _replace(CFG, market_limit_points=30.0)
+    buy = new_order(req(), cfg, ME, 39585.0)
+    assert (buy.price_type, buy.price, buy.order_cond) == ("L", "39615", cfg.market_cond)
+    sell = new_order(req(Side.SELL), cfg, ME, 39585.4)
+    assert (sell.price_type, sell.price, sell.order_cond) == ("L", "39555", cfg.market_cond)
+    # 不知道最新成交價、或沒有設：照原本的市價送
+    assert new_order(req(), cfg, ME).price_type == cfg.market_type
+    assert new_order(req(), CFG, ME, 39585.0).price == "0"
+    # 本來就是限價的不動
+    kept = new_order(req(Side.SELL, limit=27650.0), cfg, ME, 39585.0)
+    assert (kept.price, kept.order_cond) == ("27650", cfg.limit_cond)
+
+
+def test_ac2_the_last_recorded_price_comes_from_the_tick_files_last_whole_line(
+    tmp_path: Path,
+) -> None:
+    from autotrade.cli import last_recorded_price
+
+    ticks = tmp_path / "ticks.csv"
+    assert last_recorded_price(ticks) is None  # 檔案不在
+    ticks.write_text("t,price,size,bid,ask\n", encoding="utf-8")
+    assert last_recorded_price(ticks) is None  # 只有欄位名稱
+    ticks.write_text(
+        "t,price,size,bid,ask\n2026-12-07T09:39:23+08:00,39580,1,39574,39581\n"
+        "2026-12-07T09:39:24+08:00,39585,1,39574,39581\n2026-12-07T09:39:25+08:00,395",
+        encoding="utf-8",
+    )
+    assert last_recorded_price(ticks) == 39585.0  # 寫到一半的那一行不算

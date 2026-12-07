@@ -74,12 +74,13 @@ class YuantaBroker:
     _foreign: dict[str, dict[str, str]] = field(default_factory=dict)
     _reports_seen: int = 0
     _deals_seen: int = 0
+    _last_price: float | None = None  # 最新成交價：市價單改限價送時用（market_limit_points）
 
     def submit(self, req: OrderRequest) -> str:
         """送出委託，回傳我們的委託編號。元大當下就拒絕的，下一次 on_tick 回報 Rejected。"""
         self._count += 1
         order_id = f"{ORDER_PREFIX}{self._count:06d}"
-        fields = new_order(req, self.cfg, self.account)
+        fields = new_order(req, self.cfg, self.account, self._last_price)
         self._fields[order_id] = fields
         result = self.link.send(fields)  # 這一行就是真的送出去；回傳值讀不懂會 raise，不猜
         self.say(
@@ -139,6 +140,7 @@ class YuantaBroker:
 
     def on_tick(self, tick: Tick) -> list[BrokerEvent]:
         """處理視窗訊息，把這段時間到的回報轉成事件。"""
+        self._last_price = tick.price
         return self._collect()
 
     def _collect(self) -> list[BrokerEvent]:
@@ -274,6 +276,8 @@ class YuantaWatchBroker:
     check_s: float
     clock: Callable[[], datetime]
     say: Callable[[str], None] = print
+    # 最新成交價（看門程式自己沒有行情，由外面給：讀逐筆檔的最後一行）；市價單改限價送時用
+    last_price: Callable[[], float | None] = lambda: None
     _last_query: datetime | None = None
     _readings: list[int] = field(default_factory=list)
 
@@ -327,7 +331,7 @@ class YuantaWatchBroker:
             if lots == 0:
                 return RESULT_FLAT, f"元大那邊沒有部位；掛著的單送了刪單 {len(rows)} 筆"
             req = OrderRequest(ts=now, symbol=self.symbol, side=Side.SELL, qty=lots, reason=why)
-            result = self.link.send(new_order(req, self.cfg, self.account))
+            result = self.link.send(new_order(req, self.cfg, self.account, self.last_price()))
             if not result.ok:
                 return RESULT_STUCK, (
                     f"平倉單被元大拒絕（{result.code} {result.message}）：手上還有 {lots} 口，請到元大 App 處理"

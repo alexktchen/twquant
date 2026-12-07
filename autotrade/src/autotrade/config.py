@@ -162,6 +162,9 @@ class YuantaConfig:
     market_cond: str  # 市價單的委託條件：I＝IOC、F＝FOK（元大規定市價不能用 ROD）
     limit_cond: str  # 限價單的委託條件：R＝ROD、I＝IOC、F＝FOK
     dry_run: bool  # true＝只講「會怎麼送」，不送出（模擬）；false＝真的送出，只能用在真單設定檔
+    # 市價單改用限價送：掛在最新成交價往不利方向這麼多點（買進加、賣出減），條件照 market_cond。
+    # 0＝照 market_type 送。2026-12-07：元大把價格 0 的一定範圍市價單退回「價格輸入錯誤」
+    market_limit_points: float = 0.0
 
 
 YUANTA_OFFSETS = ("", "0", "1", "2")
@@ -556,7 +559,10 @@ def parse_config(raw: dict[str, Any]) -> Config:
             market_cond=str(_need(y, "market_cond", "yuanta")),
             limit_cond=str(_need(y, "limit_cond", "yuanta")),
             dry_run=dry_run,
+            market_limit_points=float(y.get("market_limit_points", 0.0)),
         )
+        if yuanta.market_limit_points < 0:
+            raise ConfigError(f"[yuanta] market_limit_points 不能是負的：{yuanta}")
         for name, value, allowed in (
             ("offset", yuanta.offset, YUANTA_OFFSETS),
             ("market_type", yuanta.market_type, YUANTA_MARKET_TYPES),

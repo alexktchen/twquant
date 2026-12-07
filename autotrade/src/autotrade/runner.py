@@ -205,6 +205,15 @@ def carried_armed(folder: Path, day: date, back_days: int) -> bool | None:
     return None
 
 
+def _armed_after(armed: bool, action: str) -> bool:
+    """補行情時不真的套用，只算：稍早按了這個之後，該是運作還是待命。"""
+    if action == ACTION_ARM:
+        return True
+    if action == ACTION_STANDBY:
+        return False
+    return armed
+
+
 def _due(item: tuple[datetime, str, datetime | None], tick_ts: datetime) -> bool:
     """這一筆今天稍早的遙控動作，是不是該在這筆行情之前套用。"""
     at, _, after = item
@@ -353,7 +362,11 @@ class Runner:
             if carried is not None:
                 standby = not carried
                 carried_note = "" if standby else "上次按的是「開始」：今天直接運作。"
-        if standby:
+        # 真單盤中重開（2026-12-07）：補今天稍早的行情時一口都不能送——那些是過去的訊號，送出去就是真的委託。
+        # 補的期間一律待命，稍早按的開始／停止只記「補完之後該是哪一個」，稍早的平倉不重做（部位以元大為準）。
+        hold_orders = self.broker is not None
+        want_armed = not standby
+        if standby or hold_orders:
             engine.disarm()
         # 看門程式的停手檔（A-020）：啟動時已經有的那一份由上面的 stop_at 處理（或已解除），之後換了新的才再停
         local_seen = self._local_stop_at(day)
@@ -386,7 +399,11 @@ class Runner:
                         self._apply_stop(engine, stop_at)
                         stop_at = None
                     while again and _due(again[0], tick.ts):
-                        self._apply_action(engine, *again.pop(0)[:2])
+                        at, action = again.pop(0)[:2]
+                        if hold_orders:
+                            want_armed = _armed_after(want_armed, action)
+                        else:
+                            self._apply_action(engine, at, action)
                     engine.on_tick(tick)
                 count += len(ticks)
                 if not caught_up:
@@ -412,7 +429,19 @@ class Runner:
                         self._apply_stop(engine, stop_at)
                         stop_at = None
                     while again:
-                        self._apply_action(engine, *again.pop(0)[:2])
+                        at, action = again.pop(0)[:2]
+                        if hold_orders:
+                            want_armed = _armed_after(want_armed, action)
+                        else:
+                            self._apply_action(engine, at, action)
+                    if hold_orders:
+                        hold_orders = False
+                        if want_armed:
+                            engine.arm()
+                        self.say(
+                            f"{now:%H:%M:%S}  真單：稍早的行情補完了（補的期間不送任何委託）。現在"
+                            + ("運作中，之後的訊號才會送出。" if want_armed else "待命。")
+                        )
                     if self.control:
                         asked = self._local_stop_at(day)
                         if asked is not None and asked != local_seen:

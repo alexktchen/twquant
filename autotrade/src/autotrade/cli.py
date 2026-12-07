@@ -530,7 +530,7 @@ def run_watchdog(
     if notify is not None:
         alert, finish = open_alerter(cfg, notify, env_file, notify_log)
     broker: WatchBroker = (
-        open_watch_broker(cfg, env_file) if cfg.mode == "live" else SimWatchBroker()
+        open_watch_broker(cfg, env_file, ticks_file) if cfg.mode == "live" else SimWatchBroker()
     )
     balance: AccountWatch | None = None
     if (
@@ -577,7 +577,28 @@ def run_watchdog(
         finish()
 
 
-def open_watch_broker(cfg: Config, env_file: Path | None) -> YuantaWatchBroker:
+def last_recorded_price(ticks_file: Path, tail_bytes: int = 400) -> float | None:
+    """逐筆檔最後一筆完整的成交價；檔案不在、還沒有成交、讀不懂都回 None（呼叫的人照市價送）。"""
+    try:
+        with ticks_file.open("rb") as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - tail_bytes))
+            lines = fh.read().decode("utf-8", errors="replace").split("\n")
+    except OSError:
+        return None
+    for line in reversed(lines[:-1]):  # 最後一段可能還沒寫完
+        cells = line.split(",")
+        if len(cells) >= 2:
+            try:
+                return float(cells[1])
+            except ValueError:
+                return None
+    return None
+
+
+def open_watch_broker(
+    cfg: Config, env_file: Path | None, ticks_file: Path | None = None
+) -> YuantaWatchBroker:
     """看門程式的真單版：自己登入元大（跟真單交易程式是不同的登入）。"""
     if cfg.yuanta is None or cfg.account is None or cfg.watchdog is None:
         raise ConfigError("真單的看門程式要有 [yuanta]、[account]、[watchdog]")
@@ -597,6 +618,9 @@ def open_watch_broker(cfg: Config, env_file: Path | None) -> YuantaWatchBroker:
         opened.link, cfg.yuanta, pick_account(logon.accounts, acc.account), cfg.contract.symbol,
         credentials, acc.host, acc.port, acc.logon_timeout_s, acc.wait_s, cfg.watchdog.position_check_s,
         lambda: datetime.now(TAIPEI),
+        last_price=(lambda: None)
+        if ticks_file is None
+        else (lambda: last_recorded_price(ticks_file)),
     )  # fmt: skip
 
 
