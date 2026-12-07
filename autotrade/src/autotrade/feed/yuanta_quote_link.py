@@ -113,6 +113,9 @@ def next_session_start(now: datetime, cfg: YuantaQuoteConfig) -> datetime:
     return datetime.combine(day, cfg.day_start, tzinfo=TAIPEI)
 
 
+LOGON_LIMIT_TEXT = "登入上限"  # 元大拒絕登入時的訊息「超過登入上限!」；只有這一種才值得等很久
+
+
 def wait_after_refusal(
     why: str,
     wait_s: float,
@@ -122,7 +125,9 @@ def wait_after_refusal(
     step_s: float = 30.0,
 ) -> None:
     """登入被拒絕之後先等一段時間再讓 agent 重開：馬上重登只會一直被拒絕（還可能讓上限更久才解除）。"""
-    if wait_s <= 0:
+    # 其他的登入失敗（例如剛登出馬上重登的「登入失敗!」，2026-12-07 兩次都是 20 秒後就登得進去）
+    # 不等：交給 agent 幾秒後重開
+    if wait_s <= 0 or LOGON_LIMIT_TEXT not in why:
         return
     until = now() + timedelta(seconds=wait_s)
     say(f"{now():%H:%M:%S} {why}。先不重登，等到 {until:%H:%M:%S} 再試（一直重登只會繼續被拒絕）")

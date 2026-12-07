@@ -477,6 +477,8 @@ def open_live_broker(
         say,
     )
     say(f"真單：已登入元大，帳號末碼 {account.number[-3:]}。之後送出的委託都是真的。")
+    # 先查一次部位：之後「剛成交等元大跟上」要拿它當起點；查不到就在這裡結束，不帶著不知道的部位開始
+    say(f"真單：元大那邊現在的部位 {broker.position()} 口（多單正、空單負）。")
     return broker, watch.step, opened.keep
 
 

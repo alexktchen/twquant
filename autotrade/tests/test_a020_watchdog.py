@@ -106,6 +106,13 @@ class World:
         write_inbox(self.folder / "watchdog", now, [])
 
 
+def small_wait(world: World) -> timedelta:
+    """看門程式等交易程式自己平倉的時間（[watchdog] stop_grace_s）。"""
+    w = world.dog().cfg.watchdog
+    assert w is not None
+    return timedelta(seconds=w.stop_grace_s)
+
+
 def stop_file(world: World) -> tuple[datetime, str] | None:
     return read_local_stop(world.folder, DAY)
 
@@ -201,7 +208,43 @@ def test_ac3_a_position_the_broker_does_not_agree_with_stops_everything(tmp_path
     dog.step(now)
     assert [a[1] for a in world.alerts] == ["部位跟券商對不上"]
     assert "交易程式帳上 0 口，券商 1 口" in world.alerts[0][2][0]
-    assert world.broker.flattened == ["部位跟券商對不上"]
+    # 2026-12-07：交易程式還活著就只請它平（寫停手檔），看門程式不同時再送一張
+    assert world.broker.flattened == [] and stop_file(world) is not None
+    assert "已要求交易程式停手、平倉" in world.alerts[0][2][1]
+    grace = small_wait(world)
+    world.healthy(now + grace / 2, position=0)
+    dog.step(now + grace / 2)
+    assert world.broker.flattened == []  # 還沒到時間
+    world.healthy(now + grace * 2, position=0)
+    dog.step(now + grace * 2)
+    assert world.broker.flattened == ["部位跟券商對不上"]  # 到時間券商還有部位：自己平
+    assert "交易程式沒有平掉" in world.said[-1]
+
+
+def test_ac3_the_watchdog_does_not_flatten_when_the_trader_already_did(tmp_path: Path) -> None:
+    world = World(tmp_path, broker=FakeBroker(at_broker=1))
+    dog = world.dog()
+    now = clock_at(9, 0)
+    world.healthy(now, position=0)
+    dog.step(now)
+    assert world.broker.flattened == []
+    world.broker.at_broker = 0  # 交易程式平掉了
+    later = now + small_wait(world) * 2
+    world.healthy(later, position=0)
+    dog.step(later)
+    assert world.broker.flattened == [] and "交易程式已經平掉了" in world.said[-1]
+
+
+def test_ac3_a_dead_trader_is_flattened_by_the_watchdog_at_once(tmp_path: Path) -> None:
+    world = World(tmp_path, broker=FakeBroker(at_broker=1))
+    dog = world.dog()
+    now = clock_at(9, 0)
+    world.healthy(now, position=1)
+    dog.step(now)
+    later = now + timedelta(seconds=600)  # 心跳早就停了
+    world.touch(world.ticks, later)  # 行情還在走
+    dog.step(later)
+    assert world.broker.flattened == ["交易程式沒有心跳"]
 
 
 def test_ac3_simulation_says_plainly_what_it_cannot_do(tmp_path: Path) -> None:
