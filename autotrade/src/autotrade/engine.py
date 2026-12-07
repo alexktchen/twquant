@@ -39,7 +39,7 @@ from autotrade.model import (
     require_taipei,
 )
 from autotrade.oms import OrderManager
-from autotrade.risk import RiskManager, is_reducing
+from autotrade.risk import HALT_MISMATCH, RiskManager, is_reducing
 from autotrade.strategy.base import Strategy
 
 
@@ -239,7 +239,9 @@ class Engine:
             if from_strategy:
                 self._tell_reject(req, decision.reason)
             return False
-        order_id = self.broker.submit(req)
+        # 給券商的那一份標上「只能平倉」；帳上與給策略看的還是原本那一份
+        reducing = is_reducing(exposure, req.signed_qty)
+        order_id = self.broker.submit(replace(req, reduce_only=True) if reducing else req)
         self.risk.on_order_sent(now)
         self.oms.add(order_id, req)
         if from_strategy:
@@ -284,6 +286,17 @@ class Engine:
                 ts=now, symbol=self.cfg.contract.symbol, side=side, qty=qty, reason=why
             )
             self._submit(req, now)
+
+    def _halt_flattens(self) -> bool:
+        """這種停手要不要自動平倉。帳跟券商對不上（mismatch）不平：那時候不知道誰對，
+        2026-12-07 就是照錯的數字平倉、平成反方向。只停止進場、通知人；停損、收盤強制平倉、人按的平倉照常。"""
+        return self.risk.halt is not None and self.risk.halt != HALT_MISMATCH
+
+    def hold_entries(self, now: datetime, why: str) -> None:
+        """看門程式發現部位跟券商對不上：停止進場，不動部位。要人解除。"""
+        before = self.risk.halt
+        self.risk.halt_mismatch()
+        self._log_halt_change(now, before, f"{why}，停止進場、不自動平倉")
 
     def kill(self, now: datetime) -> bool:
         """緊急停止：停手並平倉，要人工解除。本機按與遠端按都走這裡。
@@ -623,7 +636,8 @@ class Engine:
         self._log(
             now,
             "correction",
-            f"部位對不上：帳上 {was} 口、券商 {broker_position} 口；帳改成券商的數字，停手並平倉",
+            f"部位對不上：帳上 {was} 口、券商 {broker_position} 口；帳改成券商的數字，停止進場，"
+            "不自動平倉（請到元大 App 確認）",
             position=broker_position,
             avg_price=self.ledger.avg_price,
             ledger_position=was,
@@ -665,7 +679,7 @@ class Engine:
             before = self.risk.halt
             self.risk.halt_mismatch()
             self._log_halt_change(now, before, "券商端有不認得的委託，停手")
-        if self.risk.halt is not None:
+        if self._halt_flattens():
             # 停手中（例如斷線時收到遠端停止）：連線一恢復就平倉，不等下一筆行情
             self._flatten(now, f"停手（{self.risk.halt}）")
 
@@ -693,7 +707,7 @@ class Engine:
 
         self._cancel_stale(now)
 
-        if self.risk.halt is not None:
+        if self._halt_flattens():
             self._flatten(now, f"停手（{self.risk.halt}）")
         elif now.time() >= self.cfg.risk.force_flat_time:
             self._flatten(now, "強制平倉時間")
@@ -741,7 +755,7 @@ class Engine:
         逾時刪單不在這裡做：委託的時間是行情的時間，這裡是電腦的時鐘，兩個鐘差幾秒就會誤刪剛送出的委託。
         """
         now = require_taipei(now, "on_timer 的 now")
-        if self.risk.halt is not None:
+        if self._halt_flattens():
             self._flatten(now, f"停手（{self.risk.halt}）")
         elif now.time() >= self.cfg.risk.force_flat_time:
             self._flatten(now, "強制平倉時間")

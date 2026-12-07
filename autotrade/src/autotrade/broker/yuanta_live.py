@@ -374,7 +374,9 @@ class YuantaWatchBroker:
                 return RESULT_FLAT, f"元大那邊沒有部位；掛著的單送了刪單 {len(rows)} 筆"
             # 多單賣出、空單買回（2026-12-07：空單被當成多單再賣一次）
             side = Side.SELL if lots > 0 else Side.BUY
-            req = OrderRequest(ts=now, symbol=self.symbol, side=side, qty=abs(lots), reason=why)
+            req = OrderRequest(
+                ts=now, symbol=self.symbol, side=side, qty=abs(lots), reason=why, reduce_only=True
+            )
             result = self.link.send(new_order(req, self.cfg, self.account, self.last_price()))
             if not result.ok:
                 return RESULT_STUCK, (

@@ -30,6 +30,7 @@ from autotrade.control import (
     ControlLoop,
     FileControl,
     outbox_name,
+    read_local_hold,
     read_local_stop,
 )
 from autotrade.control import release_name as release_name  # 原本定義在這裡，別的地方還從這裡拿
@@ -370,6 +371,8 @@ class Runner:
             engine.disarm()
         # 看門程式的停手檔（A-020）：啟動時已經有的那一份由上面的 stop_at 處理（或已解除），之後換了新的才再停
         local_seen = self._local_stop_at(day)
+        # 停止進場的檔：啟動時已經有的也要套用（重開之後引擎是新的），所以從 None 開始
+        hold_seen: tuple[datetime, str] | None = None
         loop: ControlLoop | None = None
         if self.control:
             control = self.cfg.control
@@ -448,6 +451,11 @@ class Runner:
                             local_seen = asked
                             engine.kill(now)
                             self.say(f"{now:%H:%M:%S}  看門程式要求停手：停手、平倉")
+                        hold = self._local_hold(day)
+                        if hold is not None and hold != hold_seen:
+                            hold_seen = hold
+                            engine.hold_entries(now, hold[1])
+                            self.say(f"{now:%H:%M:%S}  看門程式：{hold[1]}——停止進場，不自動平倉")
                     engine.on_timer(now)
                     if loop is not None:
                         listening = listening or self._relay_ready(now, start)
@@ -571,6 +579,13 @@ class Runner:
             self.say(f"看門程式的停手檔讀不懂，當成要停：{exc}")
             return datetime.min.replace(tzinfo=TAIPEI)
         return None if asked is None else asked[0]
+
+    def _local_hold(self, day: date) -> tuple[datetime, str] | None:
+        """看門程式今天有沒有要求停止進場。檔案讀不懂也當成有（往安全的方向錯）。"""
+        try:
+            return read_local_hold(self.folder, day)
+        except ValueError as exc:
+            return datetime.min.replace(tzinfo=TAIPEI), f"停止進場的檔讀不懂（{exc}）"
 
     def _apply_action(self, engine: Engine, at: datetime, action: str) -> None:
         if action == ACTION_FLATTEN:

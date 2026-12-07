@@ -30,6 +30,7 @@ from autotrade.control import (
     outbox_name,
     read_local_stop,
     release_name,
+    write_local_hold,
     write_local_stop,
 )
 from autotrade.model import (
@@ -204,13 +205,20 @@ class Watchdog:
         at_broker = self.broker.position()
         if at_broker is not None:
             mine = self._ledger_position()
-            self._check(
-                "position",
-                mine is not None and mine != at_broker,
-                now,
-                "部位跟券商對不上",
-                [f"交易程式帳上 {mine} 口，券商 {at_broker} 口。"],
-            )
+            bad = mine is not None and mine != at_broker
+            head = "部位跟券商對不上"
+            if bad and "position" not in self._raised:
+                # 不知道誰的數字對：不平倉、不叫交易程式平，只要它停止進場，然後通知人
+                self._raised.add("position")
+                write_local_hold(self.folder, now, head)
+                did = "已要求交易程式停止進場；不自動平倉，請到元大 App 確認部位。"
+                self.say(f"{now:%H:%M:%S} 看門程式：{head}。{did}")
+                self.alert(now, head, [f"交易程式帳上 {mine} 口，券商 {at_broker} 口。", did])
+            elif not bad and "position" in self._raised:
+                self._raised.discard("position")
+                self.say(
+                    f"{now:%H:%M:%S} 看門程式：{head}——這個狀況解除了（停止進場還在，要人解除）"
+                )
 
     def _ledger_position(self) -> int | None:
         try:

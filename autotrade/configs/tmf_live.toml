@@ -62,6 +62,7 @@ market_type = "P"                # 市價單用哪一種：M＝市價、P＝一�
 market_cond = "I"                # 市價單的委託條件：I＝IOC、F＝FOK（元大規定市價不能用 ROD）
 limit_cond = "R"                 # 限價單的委託條件：R＝ROD、I＝IOC、F＝FOK
 market_limit_points = 30.0       # 市價單改用限價送：最新成交價往不利方向幾點（0＝照 market_type）。元大退回價格 0 的市價單（2026-12-07）。數字是 AI 先填的
+close_offset = "1"               # 出場、停損、平倉的單標成「平倉」：沒有部位可平元大就退回，不會變成反方向的新倉（2026-12-07）。還沒對元大實測
 position_settle_s = 20.0         # 剛成交時元大的未平倉查詢會晚一點更新：這麼久以內查到的不一樣就再查（2026-12-07）。數字是 AI 先填的
 position_settle_step_s = 1.0     # 等的時候隔多久再查一次
 dry_run = false                  # 真單：真的送出（只能在 mode = "live" 的設定檔）

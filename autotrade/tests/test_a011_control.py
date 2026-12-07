@@ -432,6 +432,9 @@ def test_ac6_timer_flattens_without_ticks() -> None:
     assert len(broker.submitted) == sent  # 沒事的時候不動
     engine.risk.halt = HALT_MISMATCH
     engine.on_timer(at(11))
+    assert len(broker.submitted) == sent  # D-241：帳對不上只停止進場，不自動平倉
+    engine.risk.halt = HALT_KILL
+    engine.on_timer(at(11))
     assert len(broker.submitted) == sent + 1 and broker.submitted[-1].side is Side.SELL
     engine.on_timer(at(12))
     assert len(broker.submitted) == sent + 1  # 平倉單還在途，不重複送

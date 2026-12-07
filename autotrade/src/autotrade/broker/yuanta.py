@@ -164,7 +164,7 @@ def new_order(
     """
     if req.limit_price is None and cfg.market_limit_points > 0 and last_price is not None:
         away = cfg.market_limit_points if req.side is Side.BUY else -cfg.market_limit_points
-        limit = replace(req, limit_price=float(round(last_price + away)))
+        limit = replace(req, limit_price=float(round(last_price + away)))  # reduce_only 跟著帶
         return replace(new_order(limit, cfg, account), order_cond=cfg.market_cond)
     market = req.limit_price is None
     return SendFields(
@@ -178,7 +178,7 @@ def new_order(
         fut_no=contract_code(cfg.product, req.ts.date()),
         price="0" if req.limit_price is None else _price(req.limit_price),
         qty=str(req.qty),
-        offset=cfg.offset,
+        offset=cfg.close_offset if req.reduce_only and cfg.close_offset is not None else cfg.offset,
         price_type=cfg.market_type if market else "L",
         order_cond=cfg.market_cond if market else cfg.limit_cond,
     )

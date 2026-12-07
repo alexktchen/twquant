@@ -394,13 +394,13 @@ def _halt(event: Event, seen: Seen, ctx: Context) -> Draft:
     if code == HALT_MISMATCH:
         if "不認得的委託" in text:
             lines = [
-                "程式已送出刪單並停手；帳上有部位的話會平掉。",
+                "程式已送出刪單並停止進場；不會自動平倉。",
                 holding,
                 f"請打開元大 App 核對委託與部位；確認後{UNLOCK}",
             ]
             return Level.ACT, "halt", False, "停手：券商那邊有不是程式送的委託", lines
         lines = [
-            "程式已改用券商的數字，會把部位平掉。",
+            "程式已停止進場，不會自動平倉（不確定誰的數字對，自動平可能平錯方向）。",
             holding,
             f"請打開元大 App 核對；確認後{UNLOCK}",
         ]

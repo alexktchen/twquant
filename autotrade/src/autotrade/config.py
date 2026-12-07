@@ -168,6 +168,8 @@ class YuantaConfig:
     # 剛成交時元大的未平倉查詢會晚一點才更新：這段時間內查到的跟自己算的不一樣就再查，最多等這麼久（0＝不等）
     position_settle_s: float = 0.0
     position_settle_step_s: float = 1.0  # 等的時候隔多久再查一次
+    # 只會減少部位的委託用哪一種新平倉：None＝跟 offset 一樣；"1"＝平倉（沒有部位可平元大就退回）
+    close_offset: str | None = None
 
 
 YUANTA_OFFSETS = ("", "0", "1", "2")
@@ -565,9 +567,14 @@ def parse_config(raw: dict[str, Any]) -> Config:
             market_limit_points=float(y.get("market_limit_points", 0.0)),
             position_settle_s=float(y.get("position_settle_s", 0.0)),
             position_settle_step_s=float(y.get("position_settle_step_s", 1.0)),
+            close_offset=None if y.get("close_offset") is None else str(y["close_offset"]),
         )
         if yuanta.market_limit_points < 0:
             raise ConfigError(f"[yuanta] market_limit_points 不能是負的：{yuanta}")
+        if yuanta.close_offset is not None and yuanta.close_offset not in YUANTA_OFFSETS:
+            raise ConfigError(
+                f"[yuanta] close_offset 要是 {YUANTA_OFFSETS} 其中之一，拿到 {yuanta.close_offset!r}"
+            )
         if yuanta.position_settle_s < 0 or yuanta.position_settle_step_s <= 0:
             raise ConfigError(
                 f"[yuanta] position_settle_s 不能是負的、position_settle_step_s 要大於 0：{yuanta}"

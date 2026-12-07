@@ -303,3 +303,15 @@ def test_ac2_the_last_recorded_price_comes_from_the_tick_files_last_whole_line(
         encoding="utf-8",
     )
     assert last_recorded_price(ticks) == 39585.0  # 寫到一半的那一行不算
+
+
+def test_ac2_orders_that_only_reduce_go_out_marked_as_closing() -> None:
+    """2026-12-07：多送的一張平倉單因為新平倉是「自動」，變成新開的空單。"""
+    from dataclasses import replace as _replace
+
+    cfg = _replace(CFG, close_offset="1")
+    closing = _replace(req(Side.SELL), reduce_only=True)
+    assert new_order(closing, cfg, ME).offset == "1"
+    assert new_order(req(), cfg, ME).offset == cfg.offset  # 進場單照原本的
+    assert new_order(closing, CFG, ME).offset == CFG.offset  # 沒設 close_offset：照原本的
+    assert new_order(closing, _replace(cfg, market_limit_points=30.0), ME, 39585.0).offset == "1"

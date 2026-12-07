@@ -644,3 +644,17 @@ def test_ac4_a_live_restart_sends_nothing_while_it_catches_up(tmp_path: Path) ->
     quiet = Rig(tmp_path / "c", FakeClock(start))
     quiet.runner(live, broker=idle, standby_at_start=True).run()
     assert idle.sent_at == [] and any("補完了" in line and "待命" in line for line in quiet.said)
+
+
+def test_ac5_a_hold_file_from_the_watchdog_stops_entries_without_flattening(
+    tmp_path: Path,
+) -> None:
+    """D-241：看門程式發現部位對不上 → 交易程式停止進場，不平倉、不算緊急停止。"""
+    from autotrade.control import write_local_hold
+
+    write_local_hold(tmp_path, at(8, 44, 55), "部位跟券商對不上")
+    rig = Rig(tmp_path, FakeClock(at(8, 44, 50)))
+    report = rig.runner().run()
+    assert report.fills == 0 and report.reason == "closed"  # 一整天都沒有進場
+    assert any("停止進場，不自動平倉" in line for line in rig.said)
+    assert earlier_stop(tmp_path, DAY) is None
