@@ -24,7 +24,7 @@ from autotrade.jobs import HEADLINE, STATUS_NAME, TICKS_NAME, Proc, Spawner, _en
 from autotrade.model import TAIPEI, require_taipei
 
 LIVE_DIR = "live"  # 真單交易程式（A-009）的資料夾，在當天資料夾底下
-YUANTA_TICKS_NAME = "ticks_yuanta.csv"  # 元大行情（A-008）寫的逐筆檔；模擬照舊讀富邦的 ticks.csv
+YUANTA_TICKS_NAME = "ticks_yuanta.csv"  # 元大行情（A-008）寫的逐筆檔；設了 quote_exe 交易程式就讀它
 WATCHDOG_DIR = "watchdog"  # 看門程式自己的指令檔與回報檔放在當天資料夾底下的這裡
 # 這幾支程序的紀錄整行抄到 agent 自己的視窗與 agent.log（A-024）：開始／停止交易、每一個遠端操作、成交、
 # 看門程式的處置都是它們印的。其他幾支只抄帶 HEADLINE 記號的那幾行（例：漏錄檢查）。
