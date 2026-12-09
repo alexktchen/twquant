@@ -162,6 +162,14 @@ class YuantaConfig:
     market_cond: str  # 市價單的委託條件：I＝IOC、F＝FOK（元大規定市價不能用 ROD）
     limit_cond: str  # 限價單的委託條件：R＝ROD、I＝IOC、F＝FOK
     dry_run: bool  # true＝只講「會怎麼送」，不送出（模擬）；false＝真的送出，只能用在真單設定檔
+    # 市價單改用限價送：掛在最新成交價往不利方向這麼多點（買進加、賣出減），條件照 market_cond。
+    # 0＝照 market_type 送。2026-12-07：元大把價格 0 的一定範圍市價單退回「價格輸入錯誤」
+    market_limit_points: float = 0.0
+    # 剛成交時元大的未平倉查詢會晚一點才更新：這段時間內查到的跟自己算的不一樣就再查，最多等這麼久（0＝不等）
+    position_settle_s: float = 0.0
+    position_settle_step_s: float = 1.0  # 等的時候隔多久再查一次
+    # 只會減少部位的委託用哪一種新平倉：None＝跟 offset 一樣；"1"＝平倉（沒有部位可平元大就退回）
+    close_offset: str | None = None
 
 
 YUANTA_OFFSETS = ("", "0", "1", "2")
@@ -199,6 +207,9 @@ class YuantaQuoteConfig:
     logon_timeout_s: float  # 登入最多等幾秒
     stale_s: float  # 盤中這麼久沒有任何報價就當成斷線，結束讓 agent 重開
     poll_s: float  # 等報價時最多等多久就回頭檢查一次
+    # 登入被拒絕（例如「超過登入上限」）之後等多久才結束讓 agent 重開；0＝馬上結束。
+    # 2026-12-05：每分鐘重登一次，一天被拒絕 245 次
+    logon_retry_wait_s: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -553,7 +564,21 @@ def parse_config(raw: dict[str, Any]) -> Config:
             market_cond=str(_need(y, "market_cond", "yuanta")),
             limit_cond=str(_need(y, "limit_cond", "yuanta")),
             dry_run=dry_run,
+            market_limit_points=float(y.get("market_limit_points", 0.0)),
+            position_settle_s=float(y.get("position_settle_s", 0.0)),
+            position_settle_step_s=float(y.get("position_settle_step_s", 1.0)),
+            close_offset=None if y.get("close_offset") is None else str(y["close_offset"]),
         )
+        if yuanta.market_limit_points < 0:
+            raise ConfigError(f"[yuanta] market_limit_points 不能是負的：{yuanta}")
+        if yuanta.close_offset is not None and yuanta.close_offset not in YUANTA_OFFSETS:
+            raise ConfigError(
+                f"[yuanta] close_offset 要是 {YUANTA_OFFSETS} 其中之一，拿到 {yuanta.close_offset!r}"
+            )
+        if yuanta.position_settle_s < 0 or yuanta.position_settle_step_s <= 0:
+            raise ConfigError(
+                f"[yuanta] position_settle_s 不能是負的、position_settle_step_s 要大於 0：{yuanta}"
+            )
         for name, value, allowed in (
             ("offset", yuanta.offset, YUANTA_OFFSETS),
             ("market_type", yuanta.market_type, YUANTA_MARKET_TYPES),
@@ -632,7 +657,10 @@ def parse_config(raw: dict[str, Any]) -> Config:
             logon_timeout_s=float(_need(q, "logon_timeout_s", where)),
             stale_s=float(_need(q, "stale_s", where)),
             poll_s=float(_need(q, "poll_s", where)),
+            logon_retry_wait_s=float(q.get("logon_retry_wait_s", 0.0)),
         )
+        if yuanta_quote.logon_retry_wait_s < 0:
+            raise ConfigError(f"[yuanta_quote] logon_retry_wait_s 不能是負的：{yuanta_quote}")
         if not (yuanta_quote.day_port.isdigit() and yuanta_quote.night_port.isdigit()):
             raise ConfigError(f"[yuanta_quote] 的埠要是數字：{yuanta_quote}")
         if min(yuanta_quote.logon_timeout_s, yuanta_quote.stale_s, yuanta_quote.poll_s) <= 0:

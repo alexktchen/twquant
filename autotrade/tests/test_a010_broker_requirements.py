@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from autotrade.broker.base import BrokerEvent, Rejected
+from autotrade.broker.base import BrokerEvent, PositionUnknown, Rejected
 from autotrade.broker.sim import SimBroker
 from autotrade.config import (
     NOTIFY_LIVE_REQUIRED,
@@ -19,11 +19,12 @@ from autotrade.config import (
     load_config,
     parse_config,
 )
-from autotrade.engine import Engine
+from autotrade.engine import EndOfDayError, Engine
 from autotrade.journal import Journal, read_journal, recover
 from autotrade.model import TAIPEI, Fill, OrderRequest, Side, Tick
 from autotrade.risk import (
     HALT_BROKER_REJECT,
+    HALT_KILL,
     HALT_MISMATCH,
     HALT_ORDER_RATE,
     RiskManager,
@@ -75,7 +76,7 @@ class Scripted:
 
 @dataclass
 class FlakyBroker:
-    """會出狀況的測試券商：拒單、斷線時把回報扣住、委託沒送到、部位多出來、多出不認得的委託。"""
+    """會出狀況的測試券商：拒單、斷線時把回報扣住、委託沒送到、部位多出來、多出不認得的委託、部位查不到。"""
 
     inner: SimBroker
     reject_all: bool = False
@@ -83,6 +84,7 @@ class FlakyBroker:
     drop_next: bool = False
     down: bool = False
     drift: int = 0
+    unreadable: bool = False
     foreign: set[str] = field(default_factory=set)
     submitted: list[OrderRequest] = field(default_factory=list)
     cancelled: list[str] = field(default_factory=list)
@@ -127,6 +129,8 @@ class FlakyBroker:
         return self.inner.open_order_ids() | frozenset(self.foreign)
 
     def position(self) -> int:
+        if self.unreadable:
+            raise PositionUnknown("測試：未平倉查詢讀不懂")
         return self.inner.position() + self.drift
 
 
@@ -370,7 +374,8 @@ def test_ac5_suspended_engine_does_not_spam_flatten_orders() -> None:
 # ---- AC6 部位比對與修正（問卷第 9 題）
 
 
-def test_ac6_mismatch_is_corrected_to_broker_position_then_flattened(tmp_path: Path) -> None:
+def test_ac6_mismatch_is_corrected_to_broker_position_and_entries_stop(tmp_path: Path) -> None:
+    """D-241（2026-12-07，使用者：「帳不對就停止進場＋通知我」）：不自動平倉；人按緊急停止才平。"""
     config = cfg()
     engine, broker = engine_with({0: Side.BUY}, config)
     journal = Journal(tmp_path / "journal.jsonl")
@@ -383,15 +388,66 @@ def test_ac6_mismatch_is_corrected_to_broker_position_then_flattened(tmp_path: P
     correction = next(e for e in engine.events if e.kind == "correction")
     assert "帳上 1 口" in correction.text and "券商 2 口" in correction.text
     seen = scripted(engine).seen
-    for s in range(2, 8):
+    sent = len(broker.submitted)
+    for s in range(2, 5):
+        engine.on_tick(tick(s))
+    assert len(broker.submitted) == sent  # 不自動平倉
+    assert broker.position() == 2 and engine.ledger.position == 2
+    engine.kill(tick(4).ts)  # 人按緊急停止：這時才平
+    for s in range(5, 10):
         engine.on_tick(tick(s))
     assert broker.position() == 0 and engine.ledger.position == 0
     assert all(r.qty <= config.risk.max_order_qty for r in broker.submitted)
     assert scripted(engine).seen == seen  # 部位對不上之後不再問策略
     journal.close()
     restored = recover(read_journal(tmp_path / "journal.jsonl"), config, T0.date())
-    assert restored.position == 0 and restored.halt == HALT_MISMATCH
+    assert restored.position == 0 and restored.halt == HALT_KILL
     assert restored.open_orders == ()
+
+
+def test_ac6_an_unreadable_broker_position_stops_entries_and_keeps_the_stop_loss() -> None:
+    """D-242（2026-12-09）：買進 1 口後查部位讀不懂，交易程式整支結束，停損跟著沒了。
+    現在：不結束、帳不動、停止進場、通知一次；策略照問（它的出場要留著），停損照常。"""
+    config = cfg(position_stop_loss_twd=500.0)
+    engine, broker = engine_with({0: Side.BUY, 3: Side.BUY, 9: Side.BUY}, config)
+    engine.on_tick(tick(0))
+    broker.unreadable = True
+    engine.on_tick(tick(1))  # 成交 → 對帳 → 查不到
+    assert engine.ledger.position == 1 and engine.risk.halt == HALT_MISMATCH
+    assert "correction" not in kinds(engine)  # 帳沒有被改
+    told = [e for e in engine.events if e.kind == "halt"]
+    assert len(told) == 1 and "讀不到券商的部位" in told[0].text and "停止進場" in told[0].text
+    for s in range(2, 5):
+        engine.on_tick(tick(s))
+    assert scripted(engine).seen == 5  # 策略照問
+    assert [r.side for r in broker.submitted] == [Side.BUY]  # 第 3 筆想再買：擋下
+    engine.on_tick(tick(5, 26940.0))  # 跌 60 點＝賠 600 元，超過 500 元的停損
+    engine.on_tick(tick(6, 26940.0))
+    assert [r.side for r in broker.submitted] == [Side.BUY, Side.SELL]
+    assert engine.ledger.position == 0  # 停損單成交；這次對帳還是查不到，照樣不結束
+    assert len([e for e in engine.events if e.kind == "halt"]) == 1  # 同一件事只講一次
+    with pytest.raises(EndOfDayError, match="券商的部位查不到"):  # 收盤檢查照實講，不是當掉
+        engine.finish()
+    broker.unreadable = False
+    for s in range(7, 11):
+        engine.on_tick(tick(s))
+    assert engine.risk.halt == HALT_MISMATCH  # 查得到了也不自己解除：要人解除
+    assert [r.side for r in broker.submitted] == [Side.BUY, Side.SELL]
+
+
+def test_ac6_emergency_stop_still_closes_by_the_book_when_the_position_is_unreadable() -> None:
+    engine, broker = engine_with({0: Side.BUY}, cfg())
+    engine.on_tick(tick(0))
+    engine.on_tick(tick(1))
+    assert engine.ledger.position == 1
+    broker.unreadable = True
+    assert engine.kill(tick(2).ts) is False  # 帳沒有被改成券商的數字
+    assert engine.risk.halt == HALT_KILL
+    for s in range(2, 5):
+        engine.on_tick(tick(s))
+    assert [r.side for r in broker.submitted] == [Side.BUY, Side.SELL]
+    assert broker.submitted[-1].reduce_only  # 平倉單只能平倉（D-241）：帳錯了也不會開出反方向的新倉
+    assert engine.ledger.position == 0
 
 
 def test_ac6_recovered_position_matches_right_after_correction(tmp_path: Path) -> None:
@@ -417,3 +473,11 @@ def test_ac6_reducing_orders_pass_even_when_position_is_out_of_range() -> None:
     buy = OrderRequest(ts=T0, symbol=SYMBOL, side=Side.BUY, qty=1)
     assert rm.check(buy, risk.min_position - 2, T0).allowed
     assert not rm.check(buy, risk.max_position, T0).allowed
+
+
+def test_ac6_the_broker_is_told_which_orders_only_reduce() -> None:
+    engine, broker = engine_with({0: Side.BUY, 2: Side.SELL}, cfg())
+    for s in range(5):
+        engine.on_tick(tick(s))
+    flags = [(r.side, r.reduce_only) for r in broker.submitted]
+    assert flags == [(Side.BUY, False), (Side.SELL, True)]  # 進場不標、出場標

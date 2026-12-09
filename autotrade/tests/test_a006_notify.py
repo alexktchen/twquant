@@ -235,11 +235,13 @@ def killed_then_released(over: Overrides = None) -> Rig:
 
 
 def mismatch(over: Overrides = None) -> Rig:
-    """券商端多出 1 口：帳改成券商的 2 口、停手、分兩次平倉。"""
+    """券商端多出 1 口：帳改成券商的 2 口、停止進場（D-241：不自動平倉）；人按緊急停止之後才分兩次平倉。"""
     r = rig({0: Side.BUY}, cfg(over))
     r.run([tick(0)])
     r.broker.drift = 1
-    r.run([tick(s) for s in range(1, 8)])
+    r.run([tick(1)])
+    r.engine.kill(tick(1).ts)
+    r.run([tick(s) for s in range(2, 8)])
     return r
 
 
@@ -580,6 +582,18 @@ def test_ac2_mismatch_is_corrected_and_needs_a_human() -> None:
     assert fix.startswith(ACT) and halt.startswith(ACT)
     assert "已改用券商的數字" in fix and "元大 App" in fix
     assert "帳上部位：多 2 口（均價 27,000）" in halt and "要在電腦上解除" in halt
+
+
+def test_ac2_an_unreadable_broker_position_needs_a_human_and_says_the_stop_is_kept() -> None:
+    """D-242（2026-12-09）：查不到券商的部位——停止進場、帳上的部位照顧，通知人去元大 App 看。"""
+    r = rig({0: Side.BUY}, cfg())
+    r.run([tick(0)])
+    r.broker.unreadable = True
+    r.run([tick(1), tick(2)])
+    halt = find(r.done(), "停手：讀不到券商的部位")
+    assert halt.startswith(ACT)
+    assert "停損" in halt and "帳上部位：多 1 口（均價 27,001）" in halt
+    assert "元大 App" in halt and "要在電腦上解除" in halt
 
 
 def test_ac2_suspension_says_whether_a_position_is_left() -> None:

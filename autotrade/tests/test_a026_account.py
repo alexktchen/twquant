@@ -68,7 +68,7 @@ def test_ac1_a_bad_equity_answer_raises(text: str, why: str) -> None:
 
 def test_ac1_open_lots_from_the_total_and_no_data_means_zero() -> None:
     assert parse_open_lots(EMPTY_POSITION) == 0
-    assert parse_open_lots("RETC=00000|EMSG=查詢完成|TOTAL_OFF_POSITION=2") == 2
+    assert parse_open_lots("RETC=00000|EMSG=查詢完成|TOTAL_OFF_POSITION=2|BS=B|OFF_POSITION=2") == 2
     with pytest.raises(YuantaFormatError, match="TOTAL_OFF_POSITION"):
         parse_open_lots("RETC=00000|EMSG=查詢完成")
     with pytest.raises(YuantaFormatError, match="失敗"):
@@ -272,3 +272,55 @@ def test_ac5_the_packaged_build_moves_to_its_own_folder_before_the_check(
     with pytest.raises(ConfigError, match="YUANTA_ID"):  # 過了程式庫那一關，停在帳密
         cli.run_account(CONFIG_PATH, data / ACCOUNT_NAME, None, True)
     assert Path.cwd() == install / cli.YUANTA_WORKDIR
+
+
+def test_ac1_open_lots_carry_a_sign_and_never_guess_the_side() -> None:
+    """2026-12-07：空單 1 口被讀成多單 1 口，程式朝反方向平倉。"""
+    head = "RETC=00000|TIME=100228|EMSG=查詢完成|TOTAL_OFF_POSITION="
+    assert parse_open_lots(head + "1|SYMB=TMFL6|BS=S|OFF_POSITION=1|PRICE=39431") == -1
+    assert parse_open_lots(head + "1|SYMB=TMFL6|BS=B|OFF_POSITION=1|PRICE=39476") == 1
+    two = head + "3|SYMB=TMFL6|BS=B|OFF_POSITION=1|SYMB=TMFL6|BS=S|OFF_POSITION=2"
+    assert parse_open_lots(two) == -1  # 多筆：各算各的方向
+    for bad, why in (
+        (head + "1", "不猜"),  # 沒有每一筆的買賣別
+        (head + "1|BS=X|OFF_POSITION=1", "不猜"),  # 認不得的買賣別
+        (head + "2|BS=B|OFF_POSITION=1", "對不上"),  # 加起來跟合計不一樣
+        (head + "1|BS=B|OFF_POSITION=x", "不是數字"),
+    ):
+        with pytest.raises(YuantaFormatError, match=why):
+            parse_open_lots(bad)
+
+
+# 2026-12-09 真單買進 1 口之後元大回的原文——紀錄只留了前 300 個字，最後一欄（MATCH_B_PRICE）被切掉
+HELD_LONG_RECORDED = (
+    "RETC=00000|TIME=091715|EMSG=查詢完成 (1)|TOTAL_OFF_POSITION=1|SYMB=TMFL6|CURR=0|KIND=F"
+    "|EXCHANGE=TIMEX|COMMODX=TMFL6|ID=TMFL6|SUB_NO=0|COMMODITY=FITM|COMNAME_V=微台指 202612"
+    "|MONTH=202612|CP=F|STRIKE_PRICE=0.00|LAST_PRICE=38683.0000|NET_LOTS_B=1"
+    "|OPEN_B_PRICE=38671.0000|OPEN_B=0|ORDER_B=1|MATCH_B=1|MATCH_B_PR"
+)
+# 被切掉之後的欄位還沒看過原文：照元大文件的欄位表（賣方淨部位 NET_LOTS_S…）補的
+SELL_TAIL = "ICE=38671.0000|NET_LOTS_S=0|OPEN_S_PRICE=0.0000|OPEN_S=0|ORDER_S=0|MATCH_S=0"
+
+
+def test_ac1_open_lots_read_the_reply_yuanta_really_sends() -> None:
+    """2026-12-09：有部位時元大回的是買方／賣方淨部位（NET_LOTS_B／NET_LOTS_S），沒有 BS 與 OFF_POSITION；
+    程式讀不懂就丟例外，交易程式當掉、看門程式也平不了倉，1 口多單 14 分鐘沒有人顧。"""
+    assert parse_open_lots(HELD_LONG_RECORDED) == 1
+    assert parse_open_lots(HELD_LONG_RECORDED + SELL_TAIL) == 1
+    short = (
+        (HELD_LONG_RECORDED + SELL_TAIL)
+        .replace("NET_LOTS_B=1", "NET_LOTS_B=0")
+        .replace("NET_LOTS_S=0", "NET_LOTS_S=1")
+    )
+    assert parse_open_lots(short) == -1
+    head = "RETC=00000|TIME=091715|EMSG=查詢完成 (1)|TOTAL_OFF_POSITION="
+    assert parse_open_lots(head + "1|SYMB=TMFL6|NET_LOTS_S=1") == -1  # 只給賣方那一欄
+    for bad, why in (
+        (head + "1|SYMB=TMFL6|NET_LOTS_B=0|NET_LOTS_S=0", "不猜"),  # 說有 1 口，兩邊卻都是 0
+        (head + "1|SYMB=TMFL6|NET_LOTS_B=1|NET_LOTS_S=1", "同時有多單與空單"),
+        (head + "3|SYMB=TMFL6|NET_LOTS_B=1|NET_LOTS_S=0", "對不上"),
+        (head + "1|SYMB=TMFL6|NET_LOTS_B=x|NET_LOTS_S=0", "不是數字"),
+        (head + "1|SYMB=TMFL6|NET_LOTS_B=-1|NET_LOTS_S=0", "不是數字"),  # 淨部位不會是負的
+    ):
+        with pytest.raises(YuantaFormatError, match=why):
+            parse_open_lots(bad)

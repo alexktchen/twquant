@@ -7,7 +7,15 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Any
 
-from autotrade.broker.base import Ack, Broker, BrokerEvent, Cancelled, Filled, Rejected
+from autotrade.broker.base import (
+    Ack,
+    Broker,
+    BrokerEvent,
+    Cancelled,
+    Filled,
+    PositionUnknown,
+    Rejected,
+)
 from autotrade.config import Config
 from autotrade.ledger import Ledger
 from autotrade.model import (
@@ -39,7 +47,7 @@ from autotrade.model import (
     require_taipei,
 )
 from autotrade.oms import OrderManager
-from autotrade.risk import RiskManager, is_reducing
+from autotrade.risk import HALT_MISMATCH, RiskManager, is_reducing
 from autotrade.strategy.base import Strategy
 
 
@@ -109,6 +117,7 @@ class Engine:
     _last: Tick | None = None
     _link_up: bool = True  # 跟券商的連線；斷線期間不送單也不刪單
     _strategy_off: bool = False  # 部位對不上之後策略自己記的狀態不可信，不再問它
+    _position_unknown: bool = False  # 券商的部位查不到：講過一次了（查得到之後才會再講）
     _stop_fired: bool = False
     _stops: dict[int, _StopTrack] = field(default_factory=dict)  # 今天處理過的遠端指令
     _stops_day: date | None = None
@@ -239,7 +248,9 @@ class Engine:
             if from_strategy:
                 self._tell_reject(req, decision.reason)
             return False
-        order_id = self.broker.submit(req)
+        # 給券商的那一份標上「只能平倉」；帳上與給策略看的還是原本那一份
+        reducing = is_reducing(exposure, req.signed_qty)
+        order_id = self.broker.submit(replace(req, reduce_only=True) if reducing else req)
         self.risk.on_order_sent(now)
         self.oms.add(order_id, req)
         if from_strategy:
@@ -284,6 +295,17 @@ class Engine:
                 ts=now, symbol=self.cfg.contract.symbol, side=side, qty=qty, reason=why
             )
             self._submit(req, now)
+
+    def _halt_flattens(self) -> bool:
+        """這種停手要不要自動平倉。帳跟券商對不上（mismatch）不平：那時候不知道誰對，
+        2026-12-07 就是照錯的數字平倉、平成反方向。只停止進場、通知人；停損、收盤強制平倉、人按的平倉照常。"""
+        return self.risk.halt is not None and self.risk.halt != HALT_MISMATCH
+
+    def hold_entries(self, now: datetime, why: str) -> None:
+        """看門程式發現部位跟券商對不上：停止進場，不動部位。要人解除。"""
+        before = self.risk.halt
+        self.risk.halt_mismatch()
+        self._log_halt_change(now, before, f"{why}，停止進場、不自動平倉")
 
     def kill(self, now: datetime) -> bool:
         """緊急停止：停手並平倉，要人工解除。本機按與遠端按都走這裡。
@@ -612,8 +634,17 @@ class Engine:
         return got_fill
 
     def _reconcile(self, now: datetime) -> bool:
-        """跟券商部位對帳。對不上：帳改成券商的數字、停手、不再問策略，之後由停手流程平倉。"""
-        broker_position = self.broker.position()
+        """跟券商部位對帳。回傳帳是不是沒被改。
+
+        對不上：帳改成券商的數字、停止進場、不再問策略（D-241：不自動平倉）。
+        查不到（PositionUnknown，D-242）：帳不動、停止進場、通知人；策略的出場、停損、收盤平倉照自己的帳繼續。
+        """
+        try:
+            broker_position = self.broker.position()
+        except PositionUnknown as exc:
+            self._position_unreadable(now, str(exc))
+            return True
+        self._position_unknown = False
         if broker_position == self.ledger.position:
             return True
         price = self._last.price if self._last is not None else 0.0
@@ -623,7 +654,8 @@ class Engine:
         self._log(
             now,
             "correction",
-            f"部位對不上：帳上 {was} 口、券商 {broker_position} 口；帳改成券商的數字，停手並平倉",
+            f"部位對不上：帳上 {was} 口、券商 {broker_position} 口；帳改成券商的數字，停止進場，"
+            "不自動平倉（請到元大 App 確認）",
             position=broker_position,
             avg_price=self.ledger.avg_price,
             ledger_position=was,
@@ -632,6 +664,26 @@ class Engine:
         self.risk.halt_mismatch()
         self._log_halt_change(now, before, "部位對不上，停手")
         return False
+
+    def _position_unreadable(self, now: datetime, why: str) -> None:
+        """券商的部位查不到、讀不懂：不結束程式（2026-12-09 結束之後 1 口多單沒有停損）。
+
+        不知道券商那邊是幾口，所以不進新單；手上的照帳上的數字繼續顧——平倉單只能平倉（D-241），
+        帳錯了也開不出反方向的新倉。已經在停手的不改原因（例如緊急停止的平倉要照常做完）。
+        """
+        if self._position_unknown:
+            return
+        self._position_unknown = True
+        if self.risk.halt is None:
+            self.risk.halt_mismatch()
+        self._log(
+            now,
+            "halt",
+            f"讀不到券商的部位，停止進場；帳上的部位照自己的紀錄繼續顧（停損、收盤平倉照常），"
+            f"不自動平倉，請到元大 App 確認（{self.risk.halt}）：{why}",
+            halt=self.risk.halt,
+            position_unknown=True,
+        )
 
     def on_disconnect(self, now: datetime) -> None:
         """跟券商的連線斷了：之後不送單、不刪單，直到 on_reconnect。"""
@@ -665,7 +717,7 @@ class Engine:
             before = self.risk.halt
             self.risk.halt_mismatch()
             self._log_halt_change(now, before, "券商端有不認得的委託，停手")
-        if self.risk.halt is not None:
+        if self._halt_flattens():
             # 停手中（例如斷線時收到遠端停止）：連線一恢復就平倉，不等下一筆行情
             self._flatten(now, f"停手（{self.risk.halt}）")
 
@@ -693,7 +745,7 @@ class Engine:
 
         self._cancel_stale(now)
 
-        if self.risk.halt is not None:
+        if self._halt_flattens():
             self._flatten(now, f"停手（{self.risk.halt}）")
         elif now.time() >= self.cfg.risk.force_flat_time:
             self._flatten(now, "強制平倉時間")
@@ -741,7 +793,7 @@ class Engine:
         逾時刪單不在這裡做：委託的時間是行情的時間，這裡是電腦的時鐘，兩個鐘差幾秒就會誤刪剛送出的委託。
         """
         now = require_taipei(now, "on_timer 的 now")
-        if self.risk.halt is not None:
+        if self._halt_flattens():
             self._flatten(now, f"停手（{self.risk.halt}）")
         elif now.time() >= self.cfg.risk.force_flat_time:
             self._flatten(now, "強制平倉時間")
@@ -759,7 +811,13 @@ class Engine:
         working = [o.order_id for o in self.oms.working()]
         if self.ledger.position != 0 or working:
             raise EndOfDayError(f"收盤時部位 {self.ledger.position} 口、還有委託 {working}")
-        self.ledger.reconcile(self.broker.position())
+        try:
+            at_broker = self.broker.position()
+        except PositionUnknown as exc:
+            raise EndOfDayError(
+                f"收盤時帳上沒有部位，但券商的部位查不到，請到元大 App 確認：{exc}"
+            ) from exc
+        self.ledger.reconcile(at_broker)
         return {
             "fills": len(self.ledger.fills),
             "realized_twd": self.ledger.realized_twd - self._day_start_realized,

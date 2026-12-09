@@ -45,6 +45,14 @@ class Rejected:
 BrokerEvent = Ack | Filled | Cancelled | Rejected
 
 
+class PositionUnknown(RuntimeError):
+    """券商的部位現在查不到或讀不懂（不是「對不上」）。
+
+    引擎不能因為這個結束：2026-12-09 真單買進 1 口後查詢的回應讀不懂，例外一路丟到最外面，
+    交易程式結束，那 1 口 14 分鐘沒有停損。引擎接到它：停止進場、通知人，帳上的部位照自己的紀錄繼續顧。
+    """
+
+
 class Broker(Protocol):
     """券商。回報一律由 on_tick 回傳，呼叫端依序處理。"""
 
@@ -61,7 +69,7 @@ class Broker(Protocol):
         ...
 
     def position(self) -> int:
-        """券商端的實際部位（帶方向）。"""
+        """券商端的實際部位（帶方向）。查不到、讀不懂丟 PositionUnknown。"""
         ...
 
     def open_order_ids(self) -> frozenset[str]:
