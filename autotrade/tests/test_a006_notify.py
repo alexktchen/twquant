@@ -584,6 +584,18 @@ def test_ac2_mismatch_is_corrected_and_needs_a_human() -> None:
     assert "帳上部位：多 2 口（均價 27,000）" in halt and "要在電腦上解除" in halt
 
 
+def test_ac2_an_unreadable_broker_position_needs_a_human_and_says_the_stop_is_kept() -> None:
+    """D-242（2026-12-09）：查不到券商的部位——停止進場、帳上的部位照顧，通知人去元大 App 看。"""
+    r = rig({0: Side.BUY}, cfg())
+    r.run([tick(0)])
+    r.broker.unreadable = True
+    r.run([tick(1), tick(2)])
+    halt = find(r.done(), "停手：讀不到券商的部位")
+    assert halt.startswith(ACT)
+    assert "停損" in halt and "帳上部位：多 1 口（均價 27,001）" in halt
+    assert "元大 App" in halt and "要在電腦上解除" in halt
+
+
 def test_ac2_suspension_says_whether_a_position_is_left() -> None:
     rate = find(order_rate().done(), "暫停送單：送單太頻繁")
     assert rate.startswith(ACT)

@@ -8,7 +8,14 @@ from typing import Any
 
 import pytest
 
-from autotrade.broker.base import Ack, Broker, Cancelled, Filled, Rejected
+from autotrade.broker.base import (
+    Ack,
+    Broker,
+    Cancelled,
+    Filled,
+    PositionUnknown,
+    Rejected,
+)
 from autotrade.broker.yuanta import Account, YuantaFormatError
 from autotrade.broker.yuanta_link import Inbox, YuantaLink
 from autotrade.broker.yuanta_live import FOREIGN_PREFIX, YuantaBroker
@@ -510,3 +517,42 @@ def test_ac8_the_watchdog_buys_back_a_short_instead_of_selling_again() -> None:
     control.position = "RETC=00000|EMSG=查詢完成|TOTAL_OFF_POSITION=1|BS=S|OFF_POSITION=1"
     watch.flatten("測試")
     assert control.sent[-1][6] == "B"  # 第 7 欄是買賣別：空單要買回
+
+
+HELD_LONG = (  # 2026-12-09 真單買進 1 口之後元大回的原文（紀錄只留前 300 個字）
+    "RETC=00000|TIME=091715|EMSG=查詢完成 (1)|TOTAL_OFF_POSITION=1|SYMB=TMFL6|CURR=0|KIND=F"
+    "|EXCHANGE=TIMEX|COMMODX=TMFL6|ID=TMFL6|SUB_NO=0|COMMODITY=FITM|COMNAME_V=微台指 202612"
+    "|MONTH=202612|CP=F|STRIKE_PRICE=0.00|LAST_PRICE=38683.0000|NET_LOTS_B=1"
+    "|OPEN_B_PRICE=38671.0000|OPEN_B=0|ORDER_B=1|MATCH_B=1|MATCH_B_PR"
+)
+
+
+def test_ac6_the_position_reply_seen_on_2026_12_09_is_read_and_kept_once() -> None:
+    broker, control, said = make()
+    assert broker.position() == 0
+    control.position = HELD_LONG  # 不是剛成交：不等，直接回元大的數字
+    assert broker.position() == 1
+    assert broker.position() == 1
+    kept = [line for line in said if "原文" in line]
+    assert len(kept) == 1 and HELD_LONG in kept[0]  # 第一次查到部位：整段原文留一次，之後好對格式
+
+
+def test_ac6_a_position_reply_nobody_can_read_is_position_unknown_not_a_crash() -> None:
+    """2026-12-09：讀不懂的回應變成 YuantaFormatError 一路丟到最外面，交易程式結束。"""
+    broker, control, said = make()
+    control.position = (
+        "RETC=00000|EMSG=查詢完成 (1)|TOTAL_OFF_POSITION=1|SYMB=TMFL6|SOMETHING_NEW=1"
+    )
+    with pytest.raises(PositionUnknown, match="不猜"):
+        broker.position()
+    assert any("SOMETHING_NEW=1" in line and "原文" in line for line in said)  # 整段原文進紀錄
+    control.UserDefinsFunc = lambda params, work_id: 100  # type: ignore[method-assign]  # 不回話
+    with pytest.raises(PositionUnknown, match="沒有回來"):
+        broker.position()
+
+
+def test_ac8_the_watchdog_flattens_the_long_it_could_not_read_on_2026_12_09() -> None:
+    watch, control, _times = watch_for()
+    control.position = HELD_LONG
+    watch.flatten("測試")
+    assert control.sent[-1][6] == "S"  # 第 7 欄是買賣別：多單要賣出

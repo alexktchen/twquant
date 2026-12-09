@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from typing import Protocol
 
 from autotrade.account import parse_open_lots
-from autotrade.broker.base import BrokerEvent, Filled, Rejected
+from autotrade.broker.base import BrokerEvent, Filled, PositionUnknown, Rejected
 from autotrade.broker.yuanta import (
     REPORT_FIELDS,
     Account,
@@ -80,6 +80,7 @@ class YuantaBroker:
     _net: int = 0
     _base: int | None = None
     _filled_at: datetime | None = None
+    _raw_kept: bool = False  # 有部位時的未平倉原文留過一次了
 
     def submit(self, req: OrderRequest) -> str:
         """送出委託，回傳我們的委託編號。元大當下就拒絕的，下一次 on_tick 回報 Rejected。"""
@@ -171,11 +172,25 @@ class YuantaBroker:
         return events
 
     def _query_position(self) -> int:
-        _count, text = self.link.open_position(self.account, self.wait_s)
-        return parse_open_lots(text)
+        try:
+            _count, text = self.link.open_position(self.account, self.wait_s)
+        except YuantaLinkError as exc:
+            raise PositionUnknown(f"未平倉查詢沒有回來：{exc}") from exc
+        try:
+            lots = parse_open_lots(text)
+        except YuantaFormatError as exc:
+            # 例外裡的原文只有前 300 個字：整段留在紀錄裡，之後才有東西對格式
+            self.say(f"{self.clock():%H:%M:%S}  未平倉查詢讀不懂，原文：{text}")
+            raise PositionUnknown(str(exc)) from exc
+        if lots != 0 and not self._raw_kept:
+            self._raw_kept = True
+            self.say(
+                f"{self.clock():%H:%M:%S}  未平倉查詢第一次查到部位（{lots} 口），原文：{text}"
+            )
+        return lots
 
     def position(self) -> int:
-        """元大的未平倉口數（多單正、空單負）。查不到、格式不對都 raise。
+        """元大的未平倉口數（多單正、空單負）。查不到、格式不對丟 PositionUnknown（引擎會停止進場、不結束）。
 
         剛成交（cfg.position_settle_s 秒內）而且查到的跟自己算的不一樣：每 position_settle_step_s 秒再查一次，
         到一樣或等滿為止。等滿還是不一樣就回元大的數字（那才是真的對不上）。

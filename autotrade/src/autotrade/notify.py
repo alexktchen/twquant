@@ -349,6 +349,14 @@ def _fill(event: Event, seen: Seen, ctx: Context) -> Draft:
 def _halt(event: Event, seen: Seen, ctx: Context) -> Draft:
     code, text = event.data.get("halt"), event.text
     holding = f"帳上部位：{_holding(seen)}"
+    if event.data.get("position_unknown"):
+        lines = [
+            "向元大查部位，查不到或讀不懂；程式沒有結束，已停止進場。",
+            "手上的部位照程式自己的帳繼續顧：停損、收盤平倉、策略的出場都照常，不會另外自動平倉。",
+            holding,
+            f"請打開元大 App 核對部位；確認後{UNLOCK}",
+        ]
+        return Level.ACT, "halt", False, "停手：讀不到券商的部位", lines
     if code == HALT_DAILY_LOSS:
         lines = []
         match = _DAY_PNL.search(text)

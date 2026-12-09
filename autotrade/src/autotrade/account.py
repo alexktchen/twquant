@@ -53,6 +53,7 @@ def mask(number: str) -> str:
 
 
 OPEN_SIDES = {"B": 1, "S": -1}  # 未平倉查詢每一筆的買賣別（BS）：買＝多單、賣＝空單
+NET_LOTS_BUY, NET_LOTS_SELL = "NET_LOTS_B", "NET_LOTS_S"  # 合計查詢每個商品一筆：買方／賣方淨部位
 
 
 def query_fields(text: str) -> dict[str, str]:
@@ -95,8 +96,12 @@ def parse_open_lots(text: str) -> int:
     """未平倉查詢（FA001，合計）→ 帶正負號的口數：多單正、空單負。沒有部位時元大回「查無資料」、合計 0。
 
     2026-12-07：只讀合計口數（TOTAL_OFF_POSITION）時空單 1 口被當成多單 1 口，程式朝反方向平倉。
-    所以有部位時一定要從每一筆的買賣別（BS）與留倉口數（OFF_POSITION）算；
-    讀不到買賣別、認不得、或加起來跟合計對不上就 raise，不猜方向。
+    所以有部位時一定要從分多空的欄位算，讀不出來就 raise，不猜方向。
+
+    2026-12-09：有部位時元大實際回的是每個商品一筆的買方／賣方淨部位（NET_LOTS_B／NET_LOTS_S），
+    沒有 BS 與 OFF_POSITION——那天程式因此讀不懂，交易程式與看門程式都動不了。原文只錄到 MATCH_B_PRICE 為止，
+    賣方那幾欄還沒親眼看過（照文件的欄位表），所以少了其中一邊當成那一邊 0 口，再跟合計核對。
+    BS／OFF_POSITION 是文件「明細」查詢的寫法，留著。
     """
     pairs = [
         (key.strip(), value.strip())
@@ -114,13 +119,20 @@ def parse_open_lots(text: str) -> int:
     total_text = first.get("TOTAL_OFF_POSITION")
     if total_text is None:
         raise YuantaFormatError(f"未平倉查詢沒有 TOTAL_OFF_POSITION：{text[:200]!r}")
+
+    def numbers(name: str) -> list[int]:
+        return [int(float(value)) for key, value in pairs if key == name]
+
     try:
         total = int(float(total_text))
-        lots = [int(float(value)) for key, value in pairs if key == "OFF_POSITION"]
+        lots = numbers("OFF_POSITION")
+        bought, sold = numbers(NET_LOTS_BUY), numbers(NET_LOTS_SELL)
     except ValueError as exc:
         raise YuantaFormatError(f"未平倉查詢的口數不是數字：{text[:300]!r}") from exc
     if total == 0:
         return 0
+    if bought or sold:
+        return _net_lots(total, bought, sold, text)
     sides = [value for key, value in pairs if key == "BS"]
     if not sides or len(sides) != len(lots) or any(side not in OPEN_SIDES for side in sides):
         raise YuantaFormatError(
@@ -131,6 +143,30 @@ def parse_open_lots(text: str) -> int:
             f"未平倉查詢每一筆加起來 {sum(lots)} 口，跟合計 {total} 口對不上：{text[:300]!r}"
         )
     return sum(OPEN_SIDES[side] * qty for side, qty in zip(sides, lots, strict=True))
+
+
+def _net_lots(total: int, bought: list[int], sold: list[int], text: str) -> int:
+    """買方／賣方淨部位 → 帶正負號的口數。跟合計核對不過、或兩邊同時有部位（帳只記一個方向）就 raise。"""
+    if any(qty < 0 for qty in bought + sold):
+        raise YuantaFormatError(f"未平倉查詢的口數不是數字（淨部位是負的）：{text[:300]!r}")
+    long_lots, short_lots = sum(bought), sum(sold)
+    if long_lots == 0 and short_lots == 0:
+        raise YuantaFormatError(
+            f"未平倉查詢說有 {total} 口，買方、賣方淨部位卻都是 0（不猜是多單還是空單）：{text[:300]!r}"
+        )
+    if long_lots and short_lots:
+        raise YuantaFormatError(
+            f"未平倉查詢同時有多單與空單（多 {long_lots} 口、空 {short_lots} 口），"
+            f"程式的帳只記一個方向：{text[:300]!r}"
+        )
+    # 合計是「口數」還是「筆數」只在 1 口時看過（兩種都是 1），所以兩種都認
+    rows = max(len(bought), len(sold))
+    if total not in (long_lots + short_lots, rows):
+        raise YuantaFormatError(
+            f"未平倉查詢的淨部位（多 {long_lots} 口、空 {short_lots} 口、{rows} 筆）"
+            f"跟合計 {total} 對不上：{text[:300]!r}"
+        )
+    return long_lots - short_lots
 
 
 def snapshot(
