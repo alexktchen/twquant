@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Protocol
 
@@ -30,11 +30,13 @@ from autotrade.control import (
     outbox_name,
     read_local_stop,
     release_name,
+    write_local_hold,
     write_local_stop,
 )
 from autotrade.model import (
     ACTION_STOP,
     RESULT_FLAT,
+    RESULT_FLATTENING,
     RESULT_IGNORED,
     RESULT_SUSPENDED,
     STAGE_ACK,
@@ -94,6 +96,9 @@ class Watchdog:
     _acked: dict[int, str] = field(default_factory=dict)  # 回報過「收到」的指令 → 當時的代碼
     _closed: set[int] = field(default_factory=set)  # 回報過最後結果的
     _source_ok: bool = True
+    # 交易程式還活著時先請它停手、平倉；到這個時間券商還有部位，才由看門程式自己平
+    # （2026-12-07：兩邊同時各送一張平倉單，多的那一張變成反方向的新倉）
+    _flatten_due: tuple[datetime, str] | None = None
 
     def __post_init__(self) -> None:
         if self.cfg.watchdog is None or self.cfg.control is None:
@@ -123,9 +128,26 @@ class Watchdog:
             return True
         return asked[0] > released
 
-    def _act(self, now: datetime, head: str, lines: Sequence[str]) -> tuple[str, str]:
-        """出事了：請券商平倉、要交易程式停手、通知。回傳券商那一步的（代碼、做了什麼）。"""
-        code, did = self.broker.flatten(head)
+    def _act(
+        self, now: datetime, head: str, lines: Sequence[str], *, own: bool = False
+    ) -> tuple[str, str]:
+        """出事了：要交易程式停手、平倉、通知。回傳平倉那一步的（代碼、做了什麼）。
+
+        own＝交易程式已經等過、確定沒有反應（遠端停止沒人回報）：看門程式直接自己平。
+        """
+        assert self.cfg.watchdog is not None
+        w = self.cfg.watchdog
+        beat = self._age(self.folder / HEARTBEAT_NAME, now)
+        alive = beat is not None and beat <= w.heartbeat_stale_s
+        if alive and not own:
+            # 一次只能有一支程式平倉：交易程式活著就交給它（它會先問券商的部位），這裡只留後手
+            self._flatten_due = (now + timedelta(seconds=w.stop_grace_s), head)
+            code, did = (
+                RESULT_FLATTENING,
+                f"已要求交易程式停手、平倉；{w.stop_grace_s:g} 秒後券商還有部位，看門程式才自己平",
+            )
+        else:
+            code, did = self.broker.flatten(head)
         if not self._stop_active(now):
             write_local_stop(self.folder, now, head)
         self.say(f"{now:%H:%M:%S} 看門程式：{head}。{did}")
@@ -183,13 +205,20 @@ class Watchdog:
         at_broker = self.broker.position()
         if at_broker is not None:
             mine = self._ledger_position()
-            self._check(
-                "position",
-                mine is not None and mine != at_broker,
-                now,
-                "部位跟券商對不上",
-                [f"交易程式帳上 {mine} 口，券商 {at_broker} 口。"],
-            )
+            bad = mine is not None and mine != at_broker
+            head = "部位跟券商對不上"
+            if bad and "position" not in self._raised:
+                # 不知道誰的數字對：不平倉、不叫交易程式平，只要它停止進場，然後通知人
+                self._raised.add("position")
+                write_local_hold(self.folder, now, head)
+                did = "已要求交易程式停止進場；不自動平倉，請到元大 App 確認部位。"
+                self.say(f"{now:%H:%M:%S} 看門程式：{head}。{did}")
+                self.alert(now, head, [f"交易程式帳上 {mine} 口，券商 {at_broker} 口。", did])
+            elif not bad and "position" in self._raised:
+                self._raised.discard("position")
+                self.say(
+                    f"{now:%H:%M:%S} 看門程式：{head}——這個狀況解除了（停止進場還在，要人解除）"
+                )
 
     def _ledger_position(self) -> int | None:
         try:
@@ -265,6 +294,7 @@ class Watchdog:
                     now,
                     "遠端緊急停止：主程式沒有回報，由看門程式處理",
                     [f"停止按下去 {waited:.0f} 秒了，交易程式沒有回報收到。"],
+                    own=True,
                 )
                 self._report(cmd, now, STAGE_ACK, code, f"主程式沒有回報，由看門程式處理：{did}")
                 self._report(cmd, now, STAGE_DONE, code, did)
@@ -273,12 +303,29 @@ class Watchdog:
             code, note = main[STAGE_DONE]
             self._report(cmd, now, STAGE_DONE, code, f"主程式：{note}")
 
+    def _backstop(self, now: datetime) -> None:
+        """交易程式沒有在時間內平掉：看門程式自己平。券商的部位還讀不到（None）就下一輪再看。"""
+        if self._flatten_due is None or now < self._flatten_due[0]:
+            return
+        at_broker = self.broker.position()
+        if at_broker is None:
+            return
+        head = self._flatten_due[1]
+        self._flatten_due = None
+        if at_broker == 0:
+            self.say(f"{now:%H:%M:%S} 看門程式：{head}——交易程式已經平掉了，券商沒有部位")
+            return
+        _code, did = self.broker.flatten(head)
+        self.say(f"{now:%H:%M:%S} 看門程式：{head}——交易程式沒有平掉，看門程式自己平。{did}")
+        self.alert(now, head, ["交易程式沒有在時間內平倉，看門程式自己平。", did])
+
     def step(self, now: datetime) -> None:
         """看一輪。這裡的錯誤不能讓看門程式自己結束：指令檔讀不到只記一次，下一輪再試。"""
         now = require_taipei(now, "Watchdog.step 的 now")
         if self._started is None:
             self._started = now
         self._watch_trader(now)
+        self._backstop(now)
         try:
             for cmd in self.source.poll(now):
                 self._watch_stop(cmd, now)

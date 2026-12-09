@@ -22,6 +22,7 @@ from autotrade.control import (
     HEARTBEAT_NAME,
     FileControl,
     outbox_name,
+    read_local_hold,
     read_local_stop,
     release_name,
     result_to_json,
@@ -104,6 +105,13 @@ class World:
         self.touch(self.ticks, now)
         self.touch(self.status, now, json.dumps({"position": position}))
         write_inbox(self.folder / "watchdog", now, [])
+
+
+def small_wait(world: World) -> timedelta:
+    """看門程式等交易程式自己平倉的時間（[watchdog] stop_grace_s）。"""
+    w = world.dog().cfg.watchdog
+    assert w is not None
+    return timedelta(seconds=w.stop_grace_s)
 
 
 def stop_file(world: World) -> tuple[datetime, str] | None:
@@ -190,7 +198,8 @@ def test_ac2_the_first_seconds_after_the_open_wait_for_the_first_tick(tmp_path: 
 # ---- AC3 部位
 
 
-def test_ac3_a_position_the_broker_does_not_agree_with_stops_everything(tmp_path: Path) -> None:
+def test_ac3_a_position_the_broker_does_not_agree_with_only_stops_entries(tmp_path: Path) -> None:
+    """D-241（2026-12-07）：帳對不上時不知道誰對——只叫交易程式停止進場、通知人，誰都不平倉。"""
     world = World(tmp_path, broker=FakeBroker(at_broker=1))
     dog = world.dog()
     now = clock_at(9, 0)
@@ -201,7 +210,66 @@ def test_ac3_a_position_the_broker_does_not_agree_with_stops_everything(tmp_path
     dog.step(now)
     assert [a[1] for a in world.alerts] == ["部位跟券商對不上"]
     assert "交易程式帳上 0 口，券商 1 口" in world.alerts[0][2][0]
-    assert world.broker.flattened == ["部位跟券商對不上"]
+    assert "不自動平倉" in world.alerts[0][2][1]
+    held = read_local_hold(world.folder, DAY)
+    assert held is not None and held[1] == "部位跟券商對不上"
+    assert stop_file(world) is None  # 沒有叫它停手、平倉
+    later = now + small_wait(world) * 3
+    world.healthy(later, position=0)
+    dog.step(later)
+    assert world.broker.flattened == [] and len(world.alerts) == 1  # 之後也不平、不重複通知
+
+
+def test_ac3_with_a_live_trader_the_watchdog_flattens_only_after_the_wait(tmp_path: Path) -> None:
+    """2026-12-07：兩支程式同時各送一張平倉單。交易程式活著就交給它，等過了還有部位才自己平。"""
+    world = World(tmp_path, broker=FakeBroker(at_broker=1))
+    dog = world.dog()
+    now = clock_at(9, 0)
+    world.healthy(now, position=1)
+    dog.step(now)
+    stalled = now + timedelta(seconds=600)
+    world.touch(world.folder / HEARTBEAT_NAME, stalled)  # 交易程式還活著，行情停了
+    world.touch(world.status, stalled, json.dumps({"position": 1}))
+    dog.step(stalled)
+    assert [a[1] for a in world.alerts] == ["盤中行情停住了"]
+    assert world.broker.flattened == [] and stop_file(world) is not None
+    assert "已要求交易程式停手、平倉" in world.alerts[0][2][-2]
+    after = stalled + small_wait(world) * 2
+    world.touch(world.folder / HEARTBEAT_NAME, after)
+    world.touch(world.status, after, json.dumps({"position": 1}))
+    dog.step(after)
+    assert world.broker.flattened == ["盤中行情停住了"]  # 到時間券商還有部位：自己平
+    assert "交易程式沒有平掉" in world.said[-1]
+
+
+def test_ac3_the_watchdog_does_not_flatten_when_the_trader_already_did(tmp_path: Path) -> None:
+    world = World(tmp_path, broker=FakeBroker(at_broker=1))
+    dog = world.dog()
+    now = clock_at(9, 0)
+    world.healthy(now, position=1)
+    dog.step(now)
+    stalled = now + timedelta(seconds=600)
+    world.touch(world.folder / HEARTBEAT_NAME, stalled)
+    world.touch(world.status, stalled, json.dumps({"position": 1}))
+    dog.step(stalled)
+    world.broker.at_broker = 0  # 交易程式平掉了
+    after = stalled + small_wait(world) * 2
+    world.touch(world.folder / HEARTBEAT_NAME, after)
+    world.touch(world.status, after, json.dumps({"position": 0}))
+    dog.step(after)
+    assert world.broker.flattened == [] and "交易程式已經平掉了" in world.said[-1]
+
+
+def test_ac3_a_dead_trader_is_flattened_by_the_watchdog_at_once(tmp_path: Path) -> None:
+    world = World(tmp_path, broker=FakeBroker(at_broker=1))
+    dog = world.dog()
+    now = clock_at(9, 0)
+    world.healthy(now, position=1)
+    dog.step(now)
+    later = now + timedelta(seconds=600)  # 心跳早就停了
+    world.touch(world.ticks, later)  # 行情還在走
+    dog.step(later)
+    assert world.broker.flattened == ["交易程式沒有心跳"]
 
 
 def test_ac3_simulation_says_plainly_what_it_cannot_do(tmp_path: Path) -> None:

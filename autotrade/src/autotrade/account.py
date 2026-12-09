@@ -52,6 +52,9 @@ def mask(number: str) -> str:
     return "*" * max(len(number) - KEEP_DIGITS, 0) + number[-KEEP_DIGITS:]
 
 
+OPEN_SIDES = {"B": 1, "S": -1}  # 未平倉查詢每一筆的買賣別（BS）：買＝多單、賣＝空單
+
+
 def query_fields(text: str) -> dict[str, str]:
     """通用查詢回來的「欄位=值|欄位=值|…」。同一個欄位出現兩次（多筆）就 raise——這裡只收一筆的查詢。"""
     fields: dict[str, str] = {}
@@ -89,18 +92,45 @@ def parse_equity(text: str) -> dict[str, float]:
 
 
 def parse_open_lots(text: str) -> int:
-    """未平倉查詢（FA001，合計）→ 總口數。沒有部位時元大回「查無資料」、TOTAL_OFF_POSITION=0。
+    """未平倉查詢（FA001，合計）→ 帶正負號的口數：多單正、空單負。沒有部位時元大回「查無資料」、合計 0。
 
-    有部位時每一筆的欄位還沒看過實例；拿不到總數就 raise，不猜。
+    2026-12-07：只讀合計口數（TOTAL_OFF_POSITION）時空單 1 口被當成多單 1 口，程式朝反方向平倉。
+    所以有部位時一定要從每一筆的買賣別（BS）與留倉口數（OFF_POSITION）算；
+    讀不到買賣別、認不得、或加起來跟合計對不上就 raise，不猜方向。
     """
-    fields = _checked(text, "未平倉查詢", empty_ok=True)
-    total = fields.get("TOTAL_OFF_POSITION")
-    if total is None:
+    pairs = [
+        (key.strip(), value.strip())
+        for key, sep, value in (item.partition("=") for item in text.split("|"))
+        if sep and key.strip()
+    ]
+    first: dict[str, str] = {}
+    for key, value in pairs:
+        first.setdefault(key, value)
+    code = first.get("RETC", "")
+    if code != OK_CODE and NO_DATA not in first.get("EMSG", ""):
+        raise YuantaFormatError(
+            f"未平倉查詢失敗：代碼 {code or '（沒有）'} {first.get('EMSG', '')}"
+        )
+    total_text = first.get("TOTAL_OFF_POSITION")
+    if total_text is None:
         raise YuantaFormatError(f"未平倉查詢沒有 TOTAL_OFF_POSITION：{text[:200]!r}")
     try:
-        return int(float(total))
+        total = int(float(total_text))
+        lots = [int(float(value)) for key, value in pairs if key == "OFF_POSITION"]
     except ValueError as exc:
-        raise YuantaFormatError(f"未平倉查詢的 TOTAL_OFF_POSITION 不是數字：{total!r}") from exc
+        raise YuantaFormatError(f"未平倉查詢的口數不是數字：{text[:300]!r}") from exc
+    if total == 0:
+        return 0
+    sides = [value for key, value in pairs if key == "BS"]
+    if not sides or len(sides) != len(lots) or any(side not in OPEN_SIDES for side in sides):
+        raise YuantaFormatError(
+            f"未平倉查詢有 {total} 口，但讀不出每一筆的買賣別與口數（不猜是多單還是空單）：{text[:300]!r}"
+        )
+    if sum(lots) != total:
+        raise YuantaFormatError(
+            f"未平倉查詢每一筆加起來 {sum(lots)} 口，跟合計 {total} 口對不上：{text[:300]!r}"
+        )
+    return sum(OPEN_SIDES[side] * qty for side, qty in zip(sides, lots, strict=True))
 
 
 def snapshot(

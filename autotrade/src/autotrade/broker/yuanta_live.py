@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from typing import Protocol
 
 from autotrade.account import parse_open_lots
-from autotrade.broker.base import BrokerEvent, Rejected
+from autotrade.broker.base import BrokerEvent, Filled, Rejected
 from autotrade.broker.yuanta import (
     REPORT_FIELDS,
     Account,
@@ -74,12 +74,18 @@ class YuantaBroker:
     _foreign: dict[str, dict[str, str]] = field(default_factory=dict)
     _reports_seen: int = 0
     _deals_seen: int = 0
+    _last_price: float | None = None  # 最新成交價：市價單改限價送時用（market_limit_points）
+    # 剛成交時元大的未平倉查詢還沒跟上（2026-12-07：成交後馬上查到 0 口，被當成帳對不上）：
+    # 自己送的單成交了幾口記在 _net；查到的跟「一開始的部位＋_net」不一樣、而且剛成交，就等一下再查
+    _net: int = 0
+    _base: int | None = None
+    _filled_at: datetime | None = None
 
     def submit(self, req: OrderRequest) -> str:
         """送出委託，回傳我們的委託編號。元大當下就拒絕的，下一次 on_tick 回報 Rejected。"""
         self._count += 1
         order_id = f"{ORDER_PREFIX}{self._count:06d}"
-        fields = new_order(req, self.cfg, self.account)
+        fields = new_order(req, self.cfg, self.account, self._last_price)
         self._fields[order_id] = fields
         result = self.link.send(fields)  # 這一行就是真的送出去；回傳值讀不懂會 raise，不猜
         self.say(
@@ -139,6 +145,7 @@ class YuantaBroker:
 
     def on_tick(self, tick: Tick) -> list[BrokerEvent]:
         """處理視窗訊息，把這段時間到的回報轉成事件。"""
+        self._last_price = tick.price
         return self._collect()
 
     def _collect(self) -> list[BrokerEvent]:
@@ -151,6 +158,10 @@ class YuantaBroker:
         for values in inbox.deals[self._deals_seen :]:
             events += self.book.on_deal(values, self.symbol)
         self._deals_seen = len(inbox.deals)
+        for event in events:
+            if isinstance(event, Filled):
+                self._net += event.fill.qty if event.fill.side is Side.BUY else -event.fill.qty
+                self._filled_at = self.clock()
         for order_id in sorted(self._cancel_wanted):
             order_no = self.book.order_no(order_id)
             if order_no:
@@ -159,10 +170,43 @@ class YuantaBroker:
                     self._send_cancel(order_id, cancel_order(self._fields[order_id], order_no))
         return events
 
-    def position(self) -> int:
-        """元大的未平倉總口數。只做多，所以總口數就是部位（帶正號）。查不到、格式不對都 raise。"""
+    def _query_position(self) -> int:
         _count, text = self.link.open_position(self.account, self.wait_s)
         return parse_open_lots(text)
+
+    def position(self) -> int:
+        """元大的未平倉口數（多單正、空單負）。查不到、格式不對都 raise。
+
+        剛成交（cfg.position_settle_s 秒內）而且查到的跟自己算的不一樣：每 position_settle_step_s 秒再查一次，
+        到一樣或等滿為止。等滿還是不一樣就回元大的數字（那才是真的對不上）。
+        """
+        reading = self._query_position()
+        if self._base is None:
+            # 第一次查：還沒成交過就是一開始的部位；已經成交過（還沒查過）當成從 0 開始
+            self._base = reading if self._net == 0 else 0
+        expected = self._base + self._net
+        waited = 0.0
+        while (
+            reading != expected
+            and self._filled_at is not None
+            and (self.clock() - self._filled_at).total_seconds() < self.cfg.position_settle_s
+            and waited < self.cfg.position_settle_s
+        ):
+            self.link.wait(lambda: False, self.cfg.position_settle_step_s)
+            waited += self.cfg.position_settle_step_s
+            reading = self._query_position()
+        if waited:
+            self.say(
+                f"{self.clock():%H:%M:%S}  剛成交，元大的部位晚了約 {waited:g} 秒才"
+                + (
+                    "跟上"
+                    if reading == expected
+                    else f"回 {reading} 口（自己算的是 {expected} 口）"
+                )
+            )
+        if reading != expected:
+            self._base = reading - self._net  # 以元大為準，之後照這個算
+        return reading
 
     def open_order_ids(self) -> frozenset[str]:
         """元大那邊還掛著（可以刪）的委託：我們的用我們的編號，不是我們送的用 yuanta:<委託書號>。"""
@@ -274,6 +318,8 @@ class YuantaWatchBroker:
     check_s: float
     clock: Callable[[], datetime]
     say: Callable[[str], None] = print
+    # 最新成交價（看門程式自己沒有行情，由外面給：讀逐筆檔的最後一行）；市價單改限價送時用
+    last_price: Callable[[], float | None] = lambda: None
     _last_query: datetime | None = None
     _readings: list[int] = field(default_factory=list)
 
@@ -286,7 +332,7 @@ class YuantaWatchBroker:
         self.link.logon(user_id, password, self.host, self.port, self.logon_timeout_s)
 
     def position(self) -> int | None:
-        """元大的未平倉總口數（只做多＝部位）；連續兩次一樣才回，否則 None。"""
+        """元大的未平倉口數（多單正、空單負）；連續兩次一樣才回，否則 None。"""
         now = self.clock()
         if self._last_query is not None and (now - self._last_query).total_seconds() < self.check_s:
             return self._stable()
@@ -326,21 +372,25 @@ class YuantaWatchBroker:
             lots = parse_open_lots(self.link.open_position(self.account, self.wait_s)[1])
             if lots == 0:
                 return RESULT_FLAT, f"元大那邊沒有部位；掛著的單送了刪單 {len(rows)} 筆"
-            req = OrderRequest(ts=now, symbol=self.symbol, side=Side.SELL, qty=lots, reason=why)
-            result = self.link.send(new_order(req, self.cfg, self.account))
+            # 多單賣出、空單買回（2026-12-07：空單被當成多單再賣一次）
+            side = Side.SELL if lots > 0 else Side.BUY
+            req = OrderRequest(
+                ts=now, symbol=self.symbol, side=side, qty=abs(lots), reason=why, reduce_only=True
+            )
+            result = self.link.send(new_order(req, self.cfg, self.account, self.last_price()))
             if not result.ok:
                 return RESULT_STUCK, (
-                    f"平倉單被元大拒絕（{result.code} {result.message}）：手上還有 {lots} 口，請到元大 App 處理"
+                    f"平倉單被元大拒絕（{result.code} {result.message}）：手上還有 {lots} 口（負的是空單），請到元大 App 處理"
                 )
             self.link.wait(lambda: bool(self.link.inbox.deals), self.wait_s)
             left = parse_open_lots(self.link.open_position(self.account, self.wait_s)[1])
         except (YuantaLinkError, YuantaFormatError) as exc:
             return RESULT_STUCK, f"平倉途中出錯（{exc}）：請到元大 App 確認部位與委託"
         if left == 0:
-            return RESULT_FLAT, f"已用市價平掉 {lots} 口，元大那邊確認沒有部位了"
+            return RESULT_FLAT, f"已用市價平掉 {abs(lots)} 口，元大那邊確認沒有部位了"
         return (
             RESULT_FLATTENING,
-            f"已送市價平倉 {lots} 口，元大那邊還有 {left} 口：請到元大 App 確認",
+            f"已送市價平倉 {abs(lots)} 口，元大那邊還有 {left} 口：請到元大 App 確認",
         )
 
 

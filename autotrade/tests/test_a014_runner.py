@@ -609,3 +609,52 @@ def test_ac10_run_command_checks_its_arguments(tmp_path: Path) -> None:
         run_trade(CONFIG_PATH, tmp_path, "none", play=day_file, day=DAY, push_subs=tmp_path / "p")
     with pytest.raises(ValueError, match="--ms-repo"):
         run_trade(CONFIG_PATH, tmp_path, "momentum", play=day_file, day=DAY)
+
+
+class RecordingBroker(SimBroker):
+    """記下每一筆送出的委託是在第幾筆行情的時間送的。"""
+
+    def __init__(self, cfg: Config) -> None:
+        super().__init__(cfg.sim)
+        self.sent_at: list[datetime] = []
+
+    def submit(self, req: OrderRequest) -> str:
+        self.sent_at.append(req.ts)
+        return super().submit(req)
+
+
+def test_ac4_a_live_restart_sends_nothing_while_it_catches_up(tmp_path: Path) -> None:
+    """2026-12-07：真單盤中重開會把早上的行情重跑一遍——那些舊訊號一口都不能送到券商。"""
+    live = replace(small_cfg(), mode="live")
+    (tmp_path / "a").mkdir()
+    early = RecordingBroker(live)
+    Rig(tmp_path / "a", FakeClock(at(8, 44, 50))).runner(live, broker=early).run()
+    assert early.sent_at and early.sent_at[0] < at(8, 46)  # 從頭跑：一開盤沒多久就進場
+
+    (tmp_path / "b").mkdir()
+    late = RecordingBroker(live)
+    start = at(8, 47)
+    rig = Rig(tmp_path / "b", FakeClock(start))
+    rig.runner(live, broker=late).run()
+    assert all(ts >= start - timedelta(seconds=5) for ts in late.sent_at)  # 補的那一段沒有送
+    assert any("稍早的行情補完了" in line and "運作中" in line for line in rig.said)
+
+    (tmp_path / "c").mkdir()
+    idle = RecordingBroker(live)
+    quiet = Rig(tmp_path / "c", FakeClock(start))
+    quiet.runner(live, broker=idle, standby_at_start=True).run()
+    assert idle.sent_at == [] and any("補完了" in line and "待命" in line for line in quiet.said)
+
+
+def test_ac5_a_hold_file_from_the_watchdog_stops_entries_without_flattening(
+    tmp_path: Path,
+) -> None:
+    """D-241：看門程式發現部位對不上 → 交易程式停止進場，不平倉、不算緊急停止。"""
+    from autotrade.control import write_local_hold
+
+    write_local_hold(tmp_path, at(8, 44, 55), "部位跟券商對不上")
+    rig = Rig(tmp_path, FakeClock(at(8, 44, 50)))
+    report = rig.runner().run()
+    assert report.fills == 0 and report.reason == "closed"  # 一整天都沒有進場
+    assert any("停止進場，不自動平倉" in line for line in rig.said)
+    assert earlier_stop(tmp_path, DAY) is None

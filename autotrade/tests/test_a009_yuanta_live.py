@@ -141,7 +141,7 @@ def test_ac6_a_cancel_waits_for_the_order_number_then_goes_out() -> None:
 def test_ac6_position_and_working_orders_come_from_the_queries() -> None:
     broker, control, _ = make()
     assert broker.position() == 0
-    control.position = "RETC=00000|EMSG=查詢完成|TOTAL_OFF_POSITION=1"
+    control.position = "RETC=00000|EMSG=查詢完成|TOTAL_OFF_POSITION=1|BS=B|OFF_POSITION=1"
     assert broker.position() == 1
     mine = broker.submit(buy(41000.0))
     control.working = (
@@ -332,7 +332,7 @@ def test_ac8_the_broker_position_counts_only_after_two_equal_readings() -> None:
     from datetime import timedelta
 
     watch, control, times = watch_for()
-    control.position = "RETC=00000|EMSG=查詢完成|TOTAL_OFF_POSITION=1"
+    control.position = "RETC=00000|EMSG=查詢完成|TOTAL_OFF_POSITION=1|BS=B|OFF_POSITION=1"
     assert watch.position() is None  # 第一次：還不算數
     times.append(NOW + timedelta(seconds=5))
     assert watch.position() is None  # 還沒到下一次查詢
@@ -354,7 +354,7 @@ def test_ac8_flatten_cancels_working_orders_and_sells_at_market() -> None:
     )
     positions = iter(
         [
-            "RETC=00000|EMSG=查詢完成|TOTAL_OFF_POSITION=1",
+            "RETC=00000|EMSG=查詢完成|TOTAL_OFF_POSITION=1|BS=B|OFF_POSITION=1",
             "RETC=00000|EMSG=查無資料 (0)|TOTAL_OFF_POSITION=0",
         ]
     )
@@ -378,7 +378,7 @@ def test_ac8_flatten_when_already_flat_or_refused_or_disconnected() -> None:
 
     watch, control, _ = watch_for()
     assert watch.flatten("x")[0] == RESULT_FLAT and control.sent == []
-    control.position = "RETC=00000|EMSG=查詢完成|TOTAL_OFF_POSITION=1"
+    control.position = "RETC=00000|EMSG=查詢完成|TOTAL_OFF_POSITION=1|BS=B|OFF_POSITION=1"
     control.answers = ["|9999|保證金不足"]
     code, did = watch.flatten("x")
     assert code == RESULT_STUCK and "被元大拒絕" in did and "元大 App" in did
@@ -473,3 +473,40 @@ def test_ac9_the_shared_balance_query_does_not_log_in_or_out(tmp_path: Any) -> N
     assert watch.step() is None
     snap = json.loads(out.read_text(encoding="utf-8"))
     assert snap["ok"] and snap["numbers"]["equity"] == 40000.0 and snap["open_lots"] == 0
+
+
+def test_ac6_right_after_a_fill_the_position_query_is_given_time_to_catch_up() -> None:
+    """2026-12-07：成交後馬上查，元大還回 0 口，被當成帳對不上而停手。"""
+    from dataclasses import replace as _replace
+
+    broker, control, said = make()
+    broker.cfg = _replace(CFG, position_settle_s=20.0, position_settle_step_s=1.0)
+    assert broker.position() == 0  # 一開始沒有部位
+    broker.submit(buy())
+    control.later(lambda: control.inbox.OnOrdMatF(None, *deal(Oseq_No=SEQ1)))
+    assert any(isinstance(e, Filled) for e in broker.on_tick(TICK))
+    held = "RETC=00000|EMSG=查詢完成|TOTAL_OFF_POSITION=1|BS=B|OFF_POSITION=1"
+    asked = {"n": 0}
+    plain = control.UserDefinsFunc
+
+    def slow(params: str, work_id: str) -> int:
+        asked["n"] += 1
+        control.position = held if asked["n"] >= 3 else EMPTY_POSITION  # 第三次才跟上
+        return plain(params, work_id)
+
+    control.UserDefinsFunc = slow  # type: ignore[method-assign]
+    assert broker.position() == 1 and asked["n"] == 3
+    assert any("元大的部位晚了" in line and "跟上" in line for line in said)
+    # 不是剛成交（例如人在 App 平掉了）：不等，直接回元大的數字，之後以它為準
+    control.UserDefinsFunc = plain  # type: ignore[method-assign]
+    control.position = EMPTY_POSITION
+    broker._filled_at = None
+    assert broker.position() == 0
+    assert broker.position() == 0
+
+
+def test_ac8_the_watchdog_buys_back_a_short_instead_of_selling_again() -> None:
+    watch, control, _times = watch_for()
+    control.position = "RETC=00000|EMSG=查詢完成|TOTAL_OFF_POSITION=1|BS=S|OFF_POSITION=1"
+    watch.flatten("測試")
+    assert control.sent[-1][6] == "B"  # 第 7 欄是買賣別：空單要買回

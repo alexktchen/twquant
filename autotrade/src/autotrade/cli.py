@@ -477,6 +477,8 @@ def open_live_broker(
         say,
     )
     say(f"真單：已登入元大，帳號末碼 {account.number[-3:]}。之後送出的委託都是真的。")
+    # 先查一次部位：之後「剛成交等元大跟上」要拿它當起點；查不到就在這裡結束，不帶著不知道的部位開始
+    say(f"真單：元大那邊現在的部位 {broker.position()} 口（多單正、空單負）。")
     return broker, watch.step, opened.keep
 
 
@@ -530,7 +532,7 @@ def run_watchdog(
     if notify is not None:
         alert, finish = open_alerter(cfg, notify, env_file, notify_log)
     broker: WatchBroker = (
-        open_watch_broker(cfg, env_file) if cfg.mode == "live" else SimWatchBroker()
+        open_watch_broker(cfg, env_file, ticks_file) if cfg.mode == "live" else SimWatchBroker()
     )
     balance: AccountWatch | None = None
     if (
@@ -577,7 +579,28 @@ def run_watchdog(
         finish()
 
 
-def open_watch_broker(cfg: Config, env_file: Path | None) -> YuantaWatchBroker:
+def last_recorded_price(ticks_file: Path, tail_bytes: int = 400) -> float | None:
+    """逐筆檔最後一筆完整的成交價；檔案不在、還沒有成交、讀不懂都回 None（呼叫的人照市價送）。"""
+    try:
+        with ticks_file.open("rb") as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - tail_bytes))
+            lines = fh.read().decode("utf-8", errors="replace").split("\n")
+    except OSError:
+        return None
+    for line in reversed(lines[:-1]):  # 最後一段可能還沒寫完
+        cells = line.split(",")
+        if len(cells) >= 2:
+            try:
+                return float(cells[1])
+            except ValueError:
+                return None
+    return None
+
+
+def open_watch_broker(
+    cfg: Config, env_file: Path | None, ticks_file: Path | None = None
+) -> YuantaWatchBroker:
     """看門程式的真單版：自己登入元大（跟真單交易程式是不同的登入）。"""
     if cfg.yuanta is None or cfg.account is None or cfg.watchdog is None:
         raise ConfigError("真單的看門程式要有 [yuanta]、[account]、[watchdog]")
@@ -597,6 +620,9 @@ def open_watch_broker(cfg: Config, env_file: Path | None) -> YuantaWatchBroker:
         opened.link, cfg.yuanta, pick_account(logon.accounts, acc.account), cfg.contract.symbol,
         credentials, acc.host, acc.port, acc.logon_timeout_s, acc.wait_s, cfg.watchdog.position_check_s,
         lambda: datetime.now(TAIPEI),
+        last_price=(lambda: None)
+        if ticks_file is None
+        else (lambda: last_recorded_price(ticks_file)),
     )  # fmt: skip
 
 
@@ -857,7 +883,12 @@ def run_yuanta_ticks(config: Path, out: Path, env_file: Path | None, seconds: fl
     兩盤之間回 0；連線斷了、太久沒有報價丟例外（回非 0），由 agent 重開。
     """
     from autotrade.feed.yuanta_quote import TickMaker
-    from autotrade.feed.yuanta_quote_link import next_session_start, open_feed, session_at
+    from autotrade.feed.yuanta_quote_link import (
+        next_session_start,
+        open_feed,
+        session_at,
+        wait_after_refusal,
+    )
     from autotrade.feed.yuanta_quote_link import run as run_quote
 
     cfg = load_config(config)
@@ -892,13 +923,24 @@ def run_yuanta_ticks(config: Path, out: Path, env_file: Path | None, seconds: fl
             raise YuantaLinkError(f"等到 {start:%H:%M} 還不在任何一盤裡（設定檔的時間不對？）")
     symbol = front_month_code(cfg.yuanta.product, now.date())
     feed, _keep = open_feed(out, lambda text: print(text, flush=True))
-    feed.logon(
-        env[ENV_ID],
-        env[ENV_PASSWORD],
-        cfg.yuanta_quote.host,
-        session,
-        cfg.yuanta_quote.logon_timeout_s,
-    )
+    try:
+        feed.logon(
+            env[ENV_ID],
+            env[ENV_PASSWORD],
+            cfg.yuanta_quote.host,
+            session,
+            cfg.yuanta_quote.logon_timeout_s,
+        )
+    except YuantaLinkError as exc:
+        if seconds is None:  # agent 開的：結束了會被重開，先等
+            wait_after_refusal(
+                str(exc),
+                cfg.yuanta_quote.logon_retry_wait_s,
+                lambda: datetime.now(TAIPEI),
+                time_module.sleep,
+                lambda text: print(text, flush=True),
+            )
+        raise
     feed.subscribe(symbol, session)
     print(
         f"{now:%H:%M:%S} 元大行情：{session.name} {symbol} → {out}（只收行情，不下單；到 {session.ends:%m-%d %H:%M}）",

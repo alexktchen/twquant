@@ -68,7 +68,7 @@ def test_ac1_a_bad_equity_answer_raises(text: str, why: str) -> None:
 
 def test_ac1_open_lots_from_the_total_and_no_data_means_zero() -> None:
     assert parse_open_lots(EMPTY_POSITION) == 0
-    assert parse_open_lots("RETC=00000|EMSG=查詢完成|TOTAL_OFF_POSITION=2") == 2
+    assert parse_open_lots("RETC=00000|EMSG=查詢完成|TOTAL_OFF_POSITION=2|BS=B|OFF_POSITION=2") == 2
     with pytest.raises(YuantaFormatError, match="TOTAL_OFF_POSITION"):
         parse_open_lots("RETC=00000|EMSG=查詢完成")
     with pytest.raises(YuantaFormatError, match="失敗"):
@@ -272,3 +272,20 @@ def test_ac5_the_packaged_build_moves_to_its_own_folder_before_the_check(
     with pytest.raises(ConfigError, match="YUANTA_ID"):  # 過了程式庫那一關，停在帳密
         cli.run_account(CONFIG_PATH, data / ACCOUNT_NAME, None, True)
     assert Path.cwd() == install / cli.YUANTA_WORKDIR
+
+
+def test_ac1_open_lots_carry_a_sign_and_never_guess_the_side() -> None:
+    """2026-12-07：空單 1 口被讀成多單 1 口，程式朝反方向平倉。"""
+    head = "RETC=00000|TIME=100228|EMSG=查詢完成|TOTAL_OFF_POSITION="
+    assert parse_open_lots(head + "1|SYMB=TMFL6|BS=S|OFF_POSITION=1|PRICE=39431") == -1
+    assert parse_open_lots(head + "1|SYMB=TMFL6|BS=B|OFF_POSITION=1|PRICE=39476") == 1
+    two = head + "3|SYMB=TMFL6|BS=B|OFF_POSITION=1|SYMB=TMFL6|BS=S|OFF_POSITION=2"
+    assert parse_open_lots(two) == -1  # 多筆：各算各的方向
+    for bad, why in (
+        (head + "1", "不猜"),  # 沒有每一筆的買賣別
+        (head + "1|BS=X|OFF_POSITION=1", "不猜"),  # 認不得的買賣別
+        (head + "2|BS=B|OFF_POSITION=1", "對不上"),  # 加起來跟合計不一樣
+        (head + "1|BS=B|OFF_POSITION=x", "不是數字"),
+    ):
+        with pytest.raises(YuantaFormatError, match=why):
+            parse_open_lots(bad)

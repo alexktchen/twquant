@@ -70,6 +70,9 @@ class OrderRequest:
     qty: int
     limit_price: float | None = None
     reason: str = ""
+    # 只會減少部位的委託（出場、停損、平倉）：券商要當成平倉單，沒有部位可平就退回，不能變成反方向的新倉。
+    # 由引擎與看門程式設，策略不用管（2026-12-07：多送的一張平倉單變成新開的空單）
+    reduce_only: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "ts", require_taipei(self.ts, "OrderRequest.ts"))

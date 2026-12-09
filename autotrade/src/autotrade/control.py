@@ -61,6 +61,31 @@ def write_local_stop(folder: Path, at: datetime, why: str) -> None:
     write_json_atomic(folder / local_stop_name(at.date()), {"at": at.isoformat(), "why": why})
 
 
+def local_hold_name(day: date) -> str:
+    """看門程式要交易程式「停止進場、不動部位」時寫的檔：一天一個。"""
+    return f"local_hold_{day.isoformat()}.json"
+
+
+def write_local_hold(folder: Path, at: datetime, why: str) -> None:
+    """看門程式發現部位跟券商對不上：要交易程式停止進場（不平倉）。"""
+    at = require_taipei(at, "write_local_hold 的時間")
+    write_json_atomic(folder / local_hold_name(at.date()), {"at": at.isoformat(), "why": why})
+
+
+def read_local_hold(folder: Path, day: date) -> tuple[datetime, str] | None:
+    """今天看門程式有沒有要求停止進場：（時間、原因）；沒有是 None。讀不懂就 raise ValueError。"""
+    path = folder / local_hold_name(day)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    try:
+        data = json.loads(text)
+        return require_taipei(datetime.fromisoformat(str(data["at"])), "at"), str(data["why"])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ValueError(f"{path} 讀不懂：{exc}") from exc
+
+
 class ControlError(RuntimeError):
     """讀不到指令或回報寫不出去。交易不因此停下來，但要記下來。"""
 

@@ -282,6 +282,27 @@ def test_ac4_a_half_written_file_is_refused(tmp_path: Path) -> None:
 # ---- AC5 設定檔與指令
 
 
+def test_ac4_a_refused_logon_waits_before_the_program_ends() -> None:
+    """2026-12-05：被拒絕還每分鐘重登，一天撞了 245 次。"""
+    from autotrade.feed.yuanta_quote_link import wait_after_refusal
+
+    clock = [datetime(2026, 12, 7, 8, 44, tzinfo=TAIPEI)]
+    slept: list[float] = []
+    said: list[str] = []
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        clock[0] += timedelta(seconds=seconds)
+
+    wait_after_refusal("行情登入失敗：-2 超過登入上限", 900.0, lambda: clock[0], sleep, said.append)
+    assert sum(slept) == 900.0 and max(slept) <= 30.0
+    assert "超過登入上限" in said[0] and "08:59:00" in said[0]
+    slept.clear()
+    wait_after_refusal("x", 0.0, lambda: clock[0], sleep, said.append)  # 0＝不等
+    assert slept == [] and len(said) == 1
+    assert cfg().logon_retry_wait_s == 900.0
+
+
 def test_ac5_the_shipped_settings_and_bad_values() -> None:
     raw = tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     c = cfg()
@@ -294,6 +315,7 @@ def test_ac5_the_shipped_settings_and_bad_values() -> None:
     for changes, why in (
         ({"day_port": "x"}, "埠要是數字"),
         ({"stale_s": 0}, "大於 0"),
+        ({"logon_retry_wait_s": -1}, "不能是負的"),
         ({"night_end": "09:00:00"}, "night_end < day_start"),
     ):
         with pytest.raises(ConfigError, match=why):

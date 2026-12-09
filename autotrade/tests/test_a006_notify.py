@@ -235,11 +235,13 @@ def killed_then_released(over: Overrides = None) -> Rig:
 
 
 def mismatch(over: Overrides = None) -> Rig:
-    """券商端多出 1 口：帳改成券商的 2 口、停手、分兩次平倉。"""
+    """券商端多出 1 口：帳改成券商的 2 口、停止進場（D-241：不自動平倉）；人按緊急停止之後才分兩次平倉。"""
     r = rig({0: Side.BUY}, cfg(over))
     r.run([tick(0)])
     r.broker.drift = 1
-    r.run([tick(s) for s in range(1, 8)])
+    r.run([tick(1)])
+    r.engine.kill(tick(1).ts)
+    r.run([tick(s) for s in range(2, 8)])
     return r
 
 
