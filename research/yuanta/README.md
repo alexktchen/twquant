@@ -77,6 +77,53 @@ C:/t/yuanta/.venv/Scripts/python.exe C:/t/yuanta/yuanta_check.py --env D:/projec
   **2026-11-12 使用者決定（D-222）**：仍要把「動能順勢」接上真單，微台 1 口、全自動、要有風控；
   原本這裡寫的「不是讓那些規則自動下真單」作廢。回測事實不變。
 
+## 元大 SPARK API（2026-12-12 開始接，還沒登入過）
+
+元大**證券**新出的跨平台 API（.NET 8 元件＋pythonnet），文件 <https://www.yuanta.com.tw/file-repository/content/sparkapi_docs/1.%E5%89%8D%E8%A8%80/1.%E7%B0%A1%E4%BB%8B/index.html>。
+**也收元大期貨帳號**：帳號種類 `F`，格式 `F` + 分公司 7+3 碼 + 帳號 7 碼（共 18 碼，例 `FF021000P001234567`），用電子交易密碼登入；期貨只能在正式環境（測試環境只給證券測試帳號，而且要登記固定 IP）。
+
+跟上面的 ActiveX 元件比：不用註冊元件、不用跑視窗訊息迴圈；每個查詢都有 `…Sync` 版本直接回結果；
+欄位都有名字（部位查詢 `GetFutStoreSummary` 回 `BS`、`Qty`）；登入就自動訂閱委託／成交回報（`RR_RealReport`）。
+
+| 用途 | 函式 | 備註 |
+|---|---|---|
+| 連線／登入／登出 | `Open(enumEnvironmentMode.PROD)`、`Login(帳號, 密碼)`、`LogOut()`、`Close()`、`Dispose()` | 登入結果從 `OnResponse`（strIndex=`Login`，`MsgCode` 0001 成功）回來；沒有同步版 |
+| 期貨下單／刪單／改價 | `SendFutureOrder(帳號, List[FutureOrder], 語系)` | 微台等商品用「下單代碼」（台指 `FITX`），月份 `SettlementMonth1=202612`；`FunctionCode` 00 新單、04 取消、05 改量、07 改價；`OpenOffsetKind` 0 新倉／1 平倉／2 自動；`OrderType` 1 市價／2 限價／3 範圍市價；`OrderCond` 空白 ROD／I FOK／2 IOC（照文件，要實測） |
+| 未平倉 | `GetFutStoreSummary(Sync)` | 每筆有 `BS`、`Qty`（Int64）、`Commodity1`、`SettlementMonth1`、`StkCode1`（行情代碼） |
+| 權益數 | `GetFutInterestStore(Sync)(帳號, "1", "TWD", 語系)` | `Equity`、`CanuseMargin`、`FloatMargin`、`GlToday` |
+| 當日委託成交 | `GetOrderTradeReport(Sync)`、`GetRealReport(Sync)` | |
+| 即時回報 | `OnResponse` intMark=2、strIndex=`RR_RealReport` | `RptType` 2 期貨委託／3 期貨成交；`OrderStatus` 0 委託成功、2 取消成功、8 已成交、24 失效… |
+| 行情 | `SubscribeStockTick`、`SubscribeFiveTickA`、`GetStkTickDetail` | 期貨行情代碼：`TXF1`（近月）、`TXFL6`（2026/12）；PM 盤 `TXFPM1` |
+
+**使用限制（超量會停 1 分鐘，一小時被停 10 次整個帳號的 API 會被關）**：帳務類每秒 3 次、每分鐘 600 次；交易類每秒 10 次；
+登入失敗 4 秒內不能再登；已登入不能重登；一個帳號最多同時 10 條連線、每天 1,000 次登入。
+
+### 環境（2026-12-12 裝好）
+
+- 元件：`C:\t\yuanta_spark\sdk\YuantaSparkAPI_win-x64_Python`（官網 `YuantaSparkAPI_win-x64_Python.zip`，2026-12-03 版；含 `IO_Doc\FunctionList.xlsx` 商品代碼表）
+- Python：`C:\t\yuanta_spark\.venv`（3.12＋pythonnet）；.NET 8 執行環境這台已經有（8.0.19）
+- 元件建立時給 log 資料夾（`YuantaSparkAPITrader(r"C:\t\yuanta_spark\log")`）；`SetLogType(NONE)` 之後還是會寫一個檔，所以一樣在 repo 外跑
+
+### 連線檢查 `spark_check.py`（不送單）
+
+登入 → 查權限、未平倉、權益數、當日委託、回報 → 登出，結果去掉姓名與身分證字號後存 `C:\t\yuanta_spark\out\*.json`。
+程式會拒絕在 repo 裡面執行。`.env` 要先加 `YUANTA_SPARK_ACCOUNT`（上面那個 18 碼格式；密碼沿用 `YUANTA_PASSWORD`，不同就另設 `YUANTA_SPARK_PASSWORD`）。
+
+```bash
+cd C:/t/yuanta_spark
+.venv/Scripts/python.exe spark_check.py --component-only          # 2026-12-12 通過
+.venv/Scripts/python.exe spark_check.py --connect-only --mode PROD   # 不登入，只看主機通不通
+.venv/Scripts/python.exe spark_check.py --env D:/project/twquant/.env  # 登入由使用者啟動
+```
+
+**2026-12-12（週六）連線實測，都沒有登入：**
+- 正式環境：交易主機、即時回報、國內期貨報價都連得上（沒登入所以隨即斷線）。
+- 測試環境（沙盒）：元件先去 `ystest.yuanta.com.tw:443` 拿主機設定，**TCP 就連不上（逾時）**，訊息「無法取得服務主機設定檔」。
+  文件說測試環境要請營業員登記固定 IP 開防火牆；這台對外有固定 IPv4（另有 IPv6，防火牆若只登記 IPv4 要確認程式走 IPv4），還沒確認營業員登記了沒有，也不排除週末沒開。
+- **沙盒只給證券測試帳號**（文件：「測試環境僅提供證券測試帳號登入」，公開的測試帳號是證券 `S` 帳號）→ 自動交易程式下的是微台期貨，沙盒裡下不了期貨單，除非營業員另外給期貨測試帳號。
+
+下一步：拿這份 JSON 的真實格式寫交易程式的 SPARK 券商（下單、回報、部位），測試用真實格式當樣本；舊的 ActiveX 接法先留著，換之前照 D-240 的規矩先跑模擬、再有人看著的 1 口。
+
 ## 行情 API（2026-11-12 讀官方文件，還沒裝、還沒跑）
 
 來源：下載頁的「國內行情API元件及說明文件」2.1.2.7（裡面的元件是 `YuantaQuote_v2.1.2.9.ocx`）與「Python行情範例」。
